@@ -140,6 +140,72 @@ class BindingEngineTest {
         assertEquals("<p>Only</p>", bound.getPathToValue().get("/jcr:content/root/text/text"));
     }
 
+    @Test
+    void metaDescriptionFillsJcrDescriptionBesideH1Title() {
+        ContentDocument content = new ContentDocument(
+                "usb-table-form",
+                "H1 title",
+                List.of(ContentUnit.paragraph("Hello")),
+                "how-does-a-business-line-of-credit-work",
+                "A business line of credit can ease cash flow pressures.");
+        SlotCatalog catalog = SlotCatalog.fromPaths(List.of(
+                "/jcr:content/jcr:title",
+                "/jcr:content/jcr:description",
+                "/jcr:content/root/container/text/text"
+        ));
+
+        BoundSlots bound = new BindingEngine().bind(content, catalog, List.of());
+        Map<String, String> values = bound.getPathToValue();
+
+        assertEquals("H1 title", values.get("/jcr:content/jcr:title"));
+        assertEquals(
+                "A business line of credit can ease cash flow pressures.",
+                values.get("/jcr:content/jcr:description"));
+    }
+
+    @Test
+    void metaDescriptionFillsOnSectionAndSequentialBinds() {
+        String article = "/jcr:content/root/text/text";
+        ContentDocument sections = new ContentDocument(
+                "usb-table-form",
+                "H1 title",
+                List.of(
+                        ContentUnit.paragraph("Intro").inSection(1),
+                        ContentUnit.paragraph("More").inSection(2)
+                ),
+                "slug",
+                "Section meta");
+        SlotCatalog sectionCatalog = SlotCatalog.fromPaths(List.of(
+                "/jcr:content/jcr:title",
+                "/jcr:content/jcr:description",
+                article
+        ));
+        BoundSlots sectionBound = new BindingEngine().bind(sections, sectionCatalog, List.of());
+        assertEquals("sections", sectionBound.getBindStrategy());
+        assertEquals("H1 title", sectionBound.getPathToValue().get("/jcr:content/jcr:title"));
+        assertEquals("Section meta", sectionBound.getPathToValue().get("/jcr:content/jcr:description"));
+
+        ContentDocument sequential = new ContentDocument(
+                "word-outline",
+                "H1 title",
+                List.of(ContentUnit.paragraph("Lead"), ContentUnit.heading(2, "Next")),
+                "",
+                "Sequential meta");
+        SlotCatalog sequentialCatalog = SlotCatalog.fromPaths(List.of(
+                "/jcr:content/jcr:title",
+                "/jcr:content/jcr:description",
+                "/jcr:content/root/container/par/body",
+                "/jcr:content/root/container/head/text",
+                "/jcr:content/root/container/head/level"
+        ));
+        BoundSlots sequentialBound = new BindingEngine().bind(sequential, sequentialCatalog, List.of());
+        assertEquals("sequential", sequentialBound.getBindStrategy());
+        assertEquals("H1 title", sequentialBound.getPathToValue().get("/jcr:content/jcr:title"));
+        assertEquals(
+                "Sequential meta",
+                sequentialBound.getPathToValue().get("/jcr:content/jcr:description"));
+    }
+
     private static SlotBinding bind(String unit, String path) {
         SlotBinding b = new SlotBinding();
         b.setUnit(unit);

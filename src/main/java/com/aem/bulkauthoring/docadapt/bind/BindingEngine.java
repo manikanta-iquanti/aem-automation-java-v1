@@ -59,6 +59,7 @@ public final class BindingEngine {
             put(values, units, bindings, sectionPath(base, n), "section:" + n, sections.get(i));
         }
         fillSatellites(target, null, values);
+        fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "sections");
     }
 
@@ -88,6 +89,7 @@ public final class BindingEngine {
                 fillSatellites(g, null, values);
             }
         }
+        fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "dump");
     }
 
@@ -156,6 +158,7 @@ public final class BindingEngine {
                     break;
             }
         }
+        fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "sequential");
     }
 
@@ -201,6 +204,22 @@ public final class BindingEngine {
             put(values, units, bindings, g.getContentPath(), unitId, block.getText());
         }
         fillSatellites(g, block, values);
+    }
+
+    private static void fillMetaDescription(ContentDocument content,
+                                            SlotCatalog catalog,
+                                            Map<String, String> values,
+                                            Map<String, String> units,
+                                            List<SlotBinding> bindings) {
+        String meta = content.getMetaDescription() == null ? "" : content.getMetaDescription();
+        if (meta.isBlank()) {
+            return;
+        }
+        for (String path : catalog.getPaths()) {
+            if (path != null && "jcr:description".equalsIgnoreCase(DocTexts.lastSegment(path))) {
+                put(values, units, bindings, path, "metaDescription", meta);
+            }
+        }
     }
 
     private static void fillSatellites(SlotGroup g, ContentUnit block, Map<String, String> values) {

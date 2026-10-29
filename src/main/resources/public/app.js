@@ -510,9 +510,10 @@
     box.classList.remove("muted");
     box.innerHTML = "";
 
-    (tree.pageFields || []).forEach((pf) => {
-      box.appendChild(renderPageField(pf));
-    });
+    const pageFieldsCard = renderPageFields(tree.pageFields || []);
+    if (pageFieldsCard) {
+      box.appendChild(pageFieldsCard);
+    }
 
     (tree.components || []).forEach((comp) => {
       box.appendChild(renderComponent(comp));
@@ -552,13 +553,21 @@
     });
   }
 
-  function renderPageField(pf) {
+  function renderPageFields(fields) {
+    if (!fields.length) {
+      return null;
+    }
     const rowWrap = document.createElement("div");
     rowWrap.className = "component";
     const header = document.createElement("div");
     header.className = "comp-header";
     header.innerHTML = `<div class="comp-titles"><h4>Page fields</h4></div>`;
     rowWrap.appendChild(header);
+    fields.forEach((pf) => rowWrap.appendChild(pageFieldRow(pf)));
+    return rowWrap;
+  }
+
+  function pageFieldRow(pf) {
     const propRow = document.createElement("div");
     propRow.className = "prop-row";
     propRow.dataset.page = "1";
@@ -571,8 +580,7 @@
       </div>
       ${formatSwitchHtml(pf.format)}`;
     bindFormatSwitch(propRow);
-    rowWrap.appendChild(propRow);
-    return rowWrap;
+    return propRow;
   }
 
   function renderComponent(comp) {

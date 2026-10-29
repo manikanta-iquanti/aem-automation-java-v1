@@ -12,12 +12,24 @@ public final class ContentDocument {
     private final String recipeId;
     private final String title;
     private final List<ContentUnit> blocks;
+    private final String pageName;
+    private final String metaDescription;
 
     public ContentDocument(String recipeId, String title, List<ContentUnit> blocks) {
+        this(recipeId, title, blocks, "", "");
+    }
+
+    public ContentDocument(String recipeId,
+                           String title,
+                           List<ContentUnit> blocks,
+                           String pageName,
+                           String metaDescription) {
         this.recipeId = recipeId == null ? "" : recipeId;
         this.title = title == null ? "" : title;
         this.blocks = Collections.unmodifiableList(new ArrayList<>(
                 blocks == null ? List.of() : blocks));
+        this.pageName = pageName == null ? "" : pageName;
+        this.metaDescription = metaDescription == null ? "" : metaDescription;
     }
 
     public String getRecipeId() {
@@ -26,6 +38,15 @@ public final class ContentDocument {
 
     public String getTitle() {
         return title;
+    }
+
+    /** URL slug from the SEO page title, or blank when the source has none. */
+    public String getPageName() {
+        return pageName;
+    }
+
+    public String getMetaDescription() {
+        return metaDescription;
     }
 
     public List<ContentUnit> getBlocks() {

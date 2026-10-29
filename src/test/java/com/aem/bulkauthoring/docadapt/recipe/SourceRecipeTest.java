@@ -13,6 +13,7 @@ import java.io.File;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SourceRecipeTest {
@@ -110,6 +111,8 @@ class SourceRecipeTest {
 
         ContentDocument content = new UsbTableFormRecipe().extract(doc);
         assertEquals("Sample headline", content.getTitle());
+        assertEquals("", content.getPageName());
+        assertEquals("", content.getMetaDescription());
         assertEquals(3, content.getBlocks().size());
         assertEquals("Hello body", content.getBlocks().get(0).getText());
         assertEquals(ContentUnit.Role.HEADING, content.getBlocks().get(1).getRole());
@@ -150,6 +153,49 @@ class SourceRecipeTest {
                 .map(ContentUnit::getSection).collect(java.util.stream.Collectors.toList()));
         assertEquals(List.of("<p>Intro</p>", "<h2>Second</h2>\n<p>Body two</p>"),
                 content.sections());
+    }
+
+    @Test
+    void seoTableSuppliesSlugBeforePipeAndFullMetaDescription() {
+        TableBlock headline = new TableBlock(List.of(
+                List.of(cell("Headline")),
+                List.of(cell("*H1"), cell("How a line of credit works"))
+        ));
+        TableBlock seo = new TableBlock(List.of(
+                List.of(cell("SEO")),
+                List.of(cell("*Meta description"), cell(
+                        "A business line of credit can ease cash flow pressures.")),
+                List.of(cell("*Page title (55 characters)"), cell(
+                        "How Does a Business Line of Credit Work? | U.S Bank"))
+        ));
+        NormalizedDocument doc = new NormalizedDocument("bb15.docx", List.of(headline, seo));
+
+        ContentDocument content = new UsbTableFormRecipe().extract(doc);
+
+        assertEquals("How a line of credit works", content.getTitle());
+        assertEquals("how-does-a-business-line-of-credit-work", content.getPageName());
+        assertEquals(
+                "A business line of credit can ease cash flow pressures.",
+                content.getMetaDescription());
+    }
+
+    @Test
+    void bb15SourceUsesSeoPageTitleAndMetaDescription() throws Exception {
+        File source = new File(
+                "input/raw-source-docs/BB15_Business line of credit v4.FINAL.docx");
+        assertTrue(source.isFile(), "BB15 source missing");
+
+        NormalizedDocument doc = new SourceDocumentNormalizer().normalize(source);
+        ContentDocument content = new UsbTableFormRecipe().extract(doc);
+
+        assertEquals("how-does-a-business-line-of-credit-work", content.getPageName());
+        assertEquals(
+                "A business line of credit can ease cash flow pressures and boost working capital. "
+                        + "Learn how business lines of credit work, what types are available and "
+                        + "when this funding option makes sense for small businesses.",
+                content.getMetaDescription());
+        assertFalse(content.getTitle().isBlank());
+        assertTrue(!content.getTitle().contains("|"));
     }
 
     private static TableCell cell(String text) {

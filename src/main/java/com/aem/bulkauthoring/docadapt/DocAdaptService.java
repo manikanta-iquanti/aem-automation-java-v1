@@ -26,10 +26,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -92,6 +94,7 @@ public final class DocAdaptService {
 
         boolean legacy = mapping.hasLegacySlots();
         AdaptStrategy legacyStrategy = legacy ? resolveStrategy(mapping.getStrategy()) : null;
+        Set<String> usedNames = new HashSet<>();
 
         for (File source : sources) {
             if (source == null || !source.isFile()) {
@@ -122,7 +125,7 @@ public final class DocAdaptService {
                 applyBoundReview(review, bound, content);
             }
 
-            String stem = stem(source.getName());
+            String stem = uniqueStem(source, article.content, usedNames);
             File adapted = new File(outDir, stem + ".docx");
             filler.fill(template, values, adapted);
             review.setAdaptedFile(adapted.getName());
@@ -313,6 +316,20 @@ public final class DocAdaptService {
             }
         }
         return list;
+    }
+
+    private static String uniqueStem(File source, ContentDocument content, Set<String> used) {
+        String base = stem(source.getName());
+        if (content != null && content.getPageName() != null && !content.getPageName().isBlank()) {
+            base = content.getPageName();
+        }
+        String candidate = base;
+        int suffix = 2;
+        while (!used.add(candidate.toLowerCase(Locale.ROOT))) {
+            candidate = base + "-" + suffix;
+            suffix++;
+        }
+        return candidate;
     }
 
     private static String stem(String name) {

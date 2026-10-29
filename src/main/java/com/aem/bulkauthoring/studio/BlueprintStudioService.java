@@ -198,21 +198,55 @@ public class BlueprintStudioService {
         root.set("components", components);
 
         ArrayNode pageFields = mapper.createArrayNode();
-        ObjectNode title = mapper.createObjectNode();
-        title.put("property", "/jcr:content/jcr:title");
-        title.put("sample", "");
-        FieldFormat pageFormat = null;
+        FieldFormat titleFormat = null;
+        FieldFormat descriptionFormat = null;
         for (Map<String, String> snap : profile.selectedPageFieldsSnapshot()) {
             if ("/jcr:content/jcr:title".equals(snap.get("property"))) {
-                pageFormat = FieldFormat.valueOf(snap.get("format"));
-                break;
+                titleFormat = FieldFormat.valueOf(snap.get("format"));
+            } else if ("/jcr:content/jcr:description".equals(snap.get("property"))) {
+                descriptionFormat = FieldFormat.valueOf(snap.get("format"));
             }
         }
-        title.put("selected", pageFormat != null);
-        title.put("format", pageFormat != null ? pageFormat.name() : "PLAIN");
-        pageFields.add(title);
+        pageFields.add(pageField(
+                "/jcr:content/jcr:title",
+                "",
+                titleFormat,
+                titleFormat != null));
+
+        String descriptionSample = "";
+        boolean blueprintHasDescription = false;
+        File blueprintFile = profile.blueprintJson();
+        if (blueprintFile != null && blueprintFile.isFile()) {
+            try {
+                JsonNode content = mapper.readTree(blueprintFile).path("jcr:content");
+                if (content.has("jcr:description")) {
+                    blueprintHasDescription = true;
+                    JsonNode node = content.get("jcr:description");
+                    descriptionSample = node == null || node.isNull() ? "" : node.asText("");
+                }
+            } catch (IOException ignored) {
+                blueprintHasDescription = false;
+            }
+        }
+        pageFields.add(pageField(
+                "/jcr:content/jcr:description",
+                descriptionSample,
+                descriptionFormat,
+                descriptionFormat != null || blueprintHasDescription));
         root.set("pageFields", pageFields);
         return root;
+    }
+
+    private ObjectNode pageField(String property,
+                                 String sample,
+                                 FieldFormat savedFormat,
+                                 boolean selected) {
+        ObjectNode field = mapper.createObjectNode();
+        field.put("property", property);
+        field.put("sample", sample == null ? "" : sample);
+        field.put("selected", selected);
+        field.put("format", savedFormat != null ? savedFormat.name() : "PLAIN");
+        return field;
     }
 
     public void saveFields(String id, JsonNode body) throws IOException {

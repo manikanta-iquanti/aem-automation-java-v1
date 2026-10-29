@@ -52,7 +52,43 @@ public final class UsbTableFormRecipe implements SourceRecipe {
             title = "";
         }
         List<ContentUnit> blocks = extractBodyBlocks(doc);
-        return new ContentDocument(ID, title, blocks);
+        TableBlock seo = findSeoTable(doc);
+        String pageName = "";
+        String metaDescription = "";
+        if (seo != null) {
+            pageName = DocTexts.pageNameFromTitle(rowValue(seo, "*Page title"));
+            metaDescription = rowValue(seo, "*Meta description");
+        }
+        return new ContentDocument(ID, title, blocks, pageName, metaDescription);
+    }
+
+    private static TableBlock findSeoTable(NormalizedDocument doc) {
+        for (DocBlock block : doc.getBlocks()) {
+            if (!(block instanceof TableBlock)) {
+                continue;
+            }
+            TableBlock table = (TableBlock) block;
+            if (table.getRows().isEmpty() || table.getRows().get(0).isEmpty()) {
+                continue;
+            }
+            String first = table.getRows().get(0).get(0).joinedText().trim();
+            if ("seo".equalsIgnoreCase(first)) {
+                return table;
+            }
+        }
+        return null;
+    }
+
+    private static String rowValue(TableBlock table, String labelNeedle) {
+        for (List<TableCell> row : table.getRows()) {
+            if (row.isEmpty()) {
+                continue;
+            }
+            if (DocTexts.containsIgnoreCase(row.get(0).joinedText(), labelNeedle)) {
+                return row.size() > 1 ? row.get(1).joinedText().trim() : "";
+            }
+        }
+        return "";
     }
 
     private static String findHeadlineTitle(NormalizedDocument doc) {
