@@ -42,7 +42,7 @@ class DocAdaptServiceTest {
         ExtractedSlot title = slots.get(0);
         assertEquals("/jcr:content/jcr:title", title.getPath());
         assertEquals(
-                "How manufacturers can remain competitive in uncertain times",
+                "Tips for Manufacturers During Economic Uncertainty | U.S Bank",
                 title.getValue());
 
         ExtractedSlot body = slots.get(1);
@@ -109,8 +109,11 @@ class DocAdaptServiceTest {
 
             assertTrue(titleMarker != null && titleMarker.contains("jcr:title"));
             assertEquals(
-                    "How manufacturers can remain competitive in uncertain times",
+                    "Tips for Manufacturers During Economic Uncertainty",
                     titleValue);
+            assertEquals(
+                    "tips-for-manufacturers-during-economic-uncertainty.docx",
+                    review.getAdaptedFile());
             assertTrue(bodyMarker != null && bodyMarker.contains("text/text"));
             assertTrue(bodyValue != null && bodyValue.contains("<h2>"));
         }
@@ -164,7 +167,7 @@ class DocAdaptServiceTest {
                 "Second meta description.",
                 markerValue(new File(outDir, "shared-title-2.docx"), "/jcr:content/jcr:description"));
         assertEquals(
-                "Second H1",
+                "Shared Title",
                 markerValue(new File(outDir, "shared-title-2.docx"), "/jcr:content/jcr:title"));
     }
 

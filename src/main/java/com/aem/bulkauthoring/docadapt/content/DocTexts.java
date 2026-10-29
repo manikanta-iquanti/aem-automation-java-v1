@@ -49,19 +49,25 @@ public final class DocTexts {
         return trimmed.equals(trimmed.toUpperCase(Locale.ROOT)) && trimmed.length() > 2;
     }
 
+    /** SEO page title with the brand suffix after the first {@code |} removed. */
+    public static String pageTitleBeforePipe(String pageTitle) {
+        if (pageTitle == null) {
+            return "";
+        }
+        int pipe = pageTitle.indexOf('|');
+        String left = pipe >= 0 ? pageTitle.substring(0, pipe) : pageTitle;
+        return left.trim();
+    }
+
     /**
      * Page node name from an SEO page title. Text after the first {@code |} is dropped,
      * then the same character rules as {@code BulkAuthoringService.sanitizePageName} apply.
      * Blank input returns an empty string.
      */
     public static String pageNameFromTitle(String pageTitle) {
-        if (pageTitle == null) {
+        String left = pageTitleBeforePipe(pageTitle);
+        if (left.isEmpty()) {
             return "";
-        }
-        String left = pageTitle;
-        int pipe = pageTitle.indexOf('|');
-        if (pipe >= 0) {
-            left = pageTitle.substring(0, pipe);
         }
         String sanitized = left.trim()
                 .toLowerCase(Locale.ROOT)

@@ -44,7 +44,10 @@ class DocAdaptAutoBindTest {
         assertEquals("sections", review.getBindStrategy());
 
         String title = valueAt(review, "/jcr:content/jcr:title");
-        assertEquals("How manufacturers can remain competitive in uncertain times", title);
+        assertEquals("Tips for Manufacturers During Economic Uncertainty", title);
+        assertEquals(
+                "tips-for-manufacturers-during-economic-uncertainty.docx",
+                review.getAdaptedFile());
         String article = "/jcr:content/root/container/container/text/text";
         assertTrue(valueAt(review, article + "#2").length() > 0);
         String body = review.getSlots().stream()

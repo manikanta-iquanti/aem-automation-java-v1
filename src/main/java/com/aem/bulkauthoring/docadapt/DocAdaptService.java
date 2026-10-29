@@ -13,6 +13,7 @@ import com.aem.bulkauthoring.docadapt.mapping.SourceMappingLoader;
 import com.aem.bulkauthoring.docadapt.model.NormalizedDocument;
 import com.aem.bulkauthoring.docadapt.recipe.SourceRecipe;
 import com.aem.bulkauthoring.docadapt.recipe.SourceRecipeDetector;
+import com.aem.bulkauthoring.docadapt.recipe.UsbTableFormRecipe;
 import com.aem.bulkauthoring.docadapt.review.AdaptReviewModel;
 import com.aem.bulkauthoring.docadapt.strategy.AdaptStrategy;
 import com.aem.bulkauthoring.docadapt.strategy.ExtractedSlot;
@@ -116,6 +117,7 @@ public final class DocAdaptService {
                     review.getSlots().add(new AdaptReviewModel.SlotReview(
                             slot.getPath(), slot.getValue(), slot.getSourceExcerpt()));
                 }
+                applySeoPageTitle(doc, article, values, review);
             } else {
                 SourceRecipe recipe = detector.resolve(mapping.getSourceRecipe(), doc);
                 ContentDocument content = recipe.extract(doc);
@@ -125,7 +127,7 @@ public final class DocAdaptService {
                 applyBoundReview(review, bound, content);
             }
 
-            String stem = uniqueStem(source, article.content, usedNames);
+            String stem = uniqueStem(source, article, usedNames);
             File adapted = new File(outDir, stem + ".docx");
             filler.fill(template, values, adapted);
             review.setAdaptedFile(adapted.getName());
@@ -318,10 +320,44 @@ public final class DocAdaptService {
         return list;
     }
 
-    private static String uniqueStem(File source, ContentDocument content, Set<String> used) {
+    /**
+     * Saved mappings still point {@code jcr:title} at the H1. The SEO page title
+     * replaces that value and supplies the adapted file name.
+     */
+    private static void applySeoPageTitle(NormalizedDocument doc,
+                                          ArticleState article,
+                                          Map<String, String> values,
+                                          AdaptReviewModel review) {
+        ContentDocument seo = new UsbTableFormRecipe().extract(doc);
+        if (seo.getPageName().isBlank()) {
+            return;
+        }
+        article.pageName = seo.getPageName();
+        values.put("/jcr:content/jcr:title", seo.getTitle());
+        boolean replaced = false;
+        for (AdaptReviewModel.SlotReview slot : review.getSlots()) {
+            if ("/jcr:content/jcr:title".equals(slot.getPath())) {
+                slot.setValue(seo.getTitle());
+                replaced = true;
+            }
+        }
+        if (!replaced) {
+            review.getSlots().add(new AdaptReviewModel.SlotReview(
+                    "/jcr:content/jcr:title", seo.getTitle(), seo.getTitle()));
+        }
+        if (!seo.getMetaDescription().isBlank()) {
+            values.put("/jcr:content/jcr:description", seo.getMetaDescription());
+        }
+    }
+
+    private static String uniqueStem(File source, ArticleState article, Set<String> used) {
         String base = stem(source.getName());
-        if (content != null && content.getPageName() != null && !content.getPageName().isBlank()) {
-            base = content.getPageName();
+        if (article.pageName != null && !article.pageName.isBlank()) {
+            base = article.pageName;
+        } else if (article.content != null
+                && article.content.getPageName() != null
+                && !article.content.getPageName().isBlank()) {
+            base = article.content.getPageName();
         }
         String candidate = base;
         int suffix = 2;
@@ -381,6 +417,7 @@ public final class DocAdaptService {
     private static final class ArticleState {
         NormalizedDocument doc;
         ContentDocument content;
+        String pageName;
         File adaptedFile;
         AdaptReviewModel review;
     }

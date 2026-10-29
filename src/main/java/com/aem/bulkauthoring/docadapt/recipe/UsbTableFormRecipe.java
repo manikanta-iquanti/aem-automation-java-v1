@@ -47,18 +47,22 @@ public final class UsbTableFormRecipe implements SourceRecipe {
 
     @Override
     public ContentDocument extract(NormalizedDocument doc) {
-        String title = findHeadlineTitle(doc);
-        if (title == null) {
-            title = "";
+        String headline = findHeadlineTitle(doc);
+        if (headline == null) {
+            headline = "";
         }
         List<ContentUnit> blocks = extractBodyBlocks(doc);
         TableBlock seo = findSeoTable(doc);
         String pageName = "";
         String metaDescription = "";
+        String seoTitle = "";
         if (seo != null) {
-            pageName = DocTexts.pageNameFromTitle(rowValue(seo, "*Page title"));
+            String rawTitle = rowValue(seo, "*Page title");
+            seoTitle = DocTexts.pageTitleBeforePipe(rawTitle);
+            pageName = DocTexts.pageNameFromTitle(rawTitle);
             metaDescription = rowValue(seo, "*Meta description");
         }
+        String title = seoTitle.isBlank() ? headline : seoTitle;
         return new ContentDocument(ID, title, blocks, pageName, metaDescription);
     }
 

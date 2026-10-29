@@ -9,8 +9,8 @@
       "path": "/jcr:content/jcr:title",
       "extract": {
         "type": "tableRowValue",
-        "sectionContains": "Headline",
-        "labelContains": "*H1",
+        "sectionContains": "SEO",
+        "labelContains": "*Page title",
         "valueColumn": 1
       }
     },

@@ -1,6 +1,7 @@
 package com.aem.bulkauthoring.service;
 
 import com.aem.bulkauthoring.analyzer.BlueprintAnalyzer;
+import com.aem.bulkauthoring.docadapt.content.DocTexts;
 import com.aem.bulkauthoring.blueprint.BlueprintProfileRegistry;
 import com.aem.bulkauthoring.blueprint.BlueprintTemplateProfile;
 import com.aem.bulkauthoring.blueprint.FieldFormat;
@@ -20,8 +21,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Shared Phase 1 / Phase 2 orchestration used by CLI {@code Main} and Blueprint Studio.
@@ -82,10 +85,11 @@ public class BulkAuthoringService {
         List<PageArtifact> pages = new ArrayList<>();
         File pagesDir = new File("output/pages");
         pagesDir.mkdirs();
+        Set<String> usedNames = new HashSet<>();
 
         for (File doc : docs) {
-            String pageName = sanitizePageName(stripExtension(doc.getName()));
             List<DocumentBlock> blocks = parser.parse(doc.getPath());
+            String pageName = uniquePageName(doc.getName(), blocks, usedNames);
 
             File updatedJson = new File(pagesDir, pageName + ".json");
             updater.update(blueprint, blocks, updatedJson, formats, profile.excludedPaths());
@@ -128,6 +132,35 @@ public class BulkAuthoringService {
     public static String stripExtension(String filename) {
         int dot = filename.lastIndexOf('.');
         return dot > 0 ? filename.substring(0, dot) : filename;
+    }
+
+    /**
+     * Page node name from the filled {@code jcr:title} marker when present.
+     * Text after {@code |} is dropped. Otherwise the docx file name is used.
+     */
+    public static String uniquePageName(String fileName,
+                                        List<DocumentBlock> blocks,
+                                        Set<String> used) {
+        String base = "";
+        if (blocks != null) {
+            for (DocumentBlock block : blocks) {
+                if ("/jcr:content/jcr:title".equals(block.getId())) {
+                    base = DocTexts.pageNameFromTitle(block.getValue());
+                    break;
+                }
+            }
+        }
+        if (base.isBlank()) {
+            base = sanitizePageName(stripExtension(fileName));
+        }
+        String candidate = base;
+        int suffix = 2;
+        Set<String> taken = used == null ? new HashSet<>() : used;
+        while (!taken.add(candidate)) {
+            candidate = base + "-" + suffix;
+            suffix++;
+        }
+        return candidate;
     }
 
     public static String sanitizePageName(String name) {

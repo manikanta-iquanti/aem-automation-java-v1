@@ -13,7 +13,6 @@ import java.io.File;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SourceRecipeTest {
@@ -28,8 +27,11 @@ class SourceRecipeTest {
 
         assertEquals("usb-table-form", content.getRecipeId());
         assertEquals(
-                "How manufacturers can remain competitive in uncertain times",
+                "Tips for Manufacturers During Economic Uncertainty",
                 content.getTitle());
+        assertEquals(
+                "tips-for-manufacturers-during-economic-uncertainty",
+                content.getPageName());
         assertTrue(content.getBlocks().size() >= 3);
         assertTrue(content.getBlocks().stream()
                 .anyMatch(b -> b.getRole() == ContentUnit.Role.HEADING
@@ -172,7 +174,7 @@ class SourceRecipeTest {
 
         ContentDocument content = new UsbTableFormRecipe().extract(doc);
 
-        assertEquals("How a line of credit works", content.getTitle());
+        assertEquals("How Does a Business Line of Credit Work?", content.getTitle());
         assertEquals("how-does-a-business-line-of-credit-work", content.getPageName());
         assertEquals(
                 "A business line of credit can ease cash flow pressures.",
@@ -189,13 +191,12 @@ class SourceRecipeTest {
         ContentDocument content = new UsbTableFormRecipe().extract(doc);
 
         assertEquals("how-does-a-business-line-of-credit-work", content.getPageName());
+        assertEquals("How Does a Business Line of Credit Work?", content.getTitle());
         assertEquals(
                 "A business line of credit can ease cash flow pressures and boost working capital. "
                         + "Learn how business lines of credit work, what types are available and "
                         + "when this funding option makes sense for small businesses.",
                 content.getMetaDescription());
-        assertFalse(content.getTitle().isBlank());
-        assertTrue(!content.getTitle().contains("|"));
     }
 
     private static TableCell cell(String text) {
