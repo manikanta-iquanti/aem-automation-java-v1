@@ -10,7 +10,10 @@ public final class SourceRecipeDetector {
     private final List<SourceRecipe> recipes;
 
     public SourceRecipeDetector() {
-        this(List.of(new UsbTableFormRecipe(), new WordOutlineRecipe()));
+        this(List.of(
+                new UsbTableFormRecipe(),
+                new UsbComponentFormRecipe(),
+                new WordOutlineRecipe()));
     }
 
     SourceRecipeDetector(List<SourceRecipe> recipes) {

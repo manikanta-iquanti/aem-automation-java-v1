@@ -14,17 +14,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Binds a canonical ContentDocument onto discovered template slots. */
 public final class BindingEngine {
 
     public static final String SECTION_SEPARATOR = "#";
+    static final String FIELD_PREFIX = "field:";
+    private static final Pattern BULLET_ITEM =
+            Pattern.compile("/bulletedLists/item(\\d+)/bulletedList$");
 
     public BoundSlots bind(ContentDocument content,
                            SlotCatalog catalog,
                            List<SlotBinding> overrides) {
         if (overrides != null && !overrides.isEmpty()) {
             return applyOverrides(content, catalog, overrides);
+        }
+        if (content.hasFields()) {
+            return bindFields(content, catalog);
         }
         SlotGroup sectionTarget = firstRichGroup(catalog);
         if (content.sections().size() > 1 && sectionTarget != null) {
@@ -61,6 +69,49 @@ public final class BindingEngine {
         fillSatellites(target, null, values);
         fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "sections");
+    }
+
+    /**
+     * Binds recipe-supplied named fields by marker property name. Used by recipes whose target
+     * markers are not generic title/body slots (for example the BB USB article blueprint).
+     * Markers without a rule stay empty.
+     */
+    private BoundSlots bindFields(ContentDocument content, SlotCatalog catalog) {
+        Map<String, String> values = emptyValues(catalog);
+        Map<String, String> units = new LinkedHashMap<>();
+        List<SlotBinding> bindings = new ArrayList<>();
+
+        java.util.Set<String> headlineParents = new java.util.HashSet<>();
+        for (String path : catalog.getPaths()) {
+            if ("headlinetext".equalsIgnoreCase(DocTexts.lastSegment(path))) {
+                headlineParents.add(DocTexts.parentPath(path));
+            }
+        }
+
+        for (String path : catalog.getPaths()) {
+            if (path == null) {
+                continue;
+            }
+            String prop = DocTexts.lastSegment(path);
+            if ("jcr:title".equalsIgnoreCase(prop)) {
+                put(values, units, bindings, path, "title", content.getTitle());
+            } else if ("headlinetext".equalsIgnoreCase(prop)) {
+                put(values, units, bindings, path, FIELD_PREFIX + "headlineHtml",
+                        content.field("headlineHtml"));
+            } else if ("imagePath".equalsIgnoreCase(prop)
+                    && headlineParents.contains(DocTexts.parentPath(path))) {
+                put(values, units, bindings, path, FIELD_PREFIX + "imagePath",
+                        content.field("imagePath"));
+            } else {
+                Matcher m = BULLET_ITEM.matcher(path);
+                if (m.find()) {
+                    String key = "bullet:" + (Integer.parseInt(m.group(1)) + 1);
+                    put(values, units, bindings, path, FIELD_PREFIX + key, content.field(key));
+                }
+            }
+        }
+        fillMetaDescription(content, catalog, values, units, bindings);
+        return new BoundSlots(values, units, bindings, "usb-fields");
     }
 
     private static SlotGroup firstRichGroup(SlotCatalog catalog) {
@@ -308,6 +359,9 @@ public final class BindingEngine {
             } catch (NumberFormatException e) {
                 return "";
             }
+        }
+        if (unitId.startsWith(FIELD_PREFIX)) {
+            return content.field(unitId.substring(FIELD_PREFIX.length()));
         }
         ContentUnit block = content.blockAt(blockIndex(unitId));
         if (block == null) {
