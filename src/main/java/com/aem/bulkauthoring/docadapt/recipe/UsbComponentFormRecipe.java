@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
  * USB publishing documents organised as "Component N: ..." sections, each followed by an
  * Element/Content table. Currently reads:
  * <ul>
- *   <li>page title and URL name: first text paragraph below the logo;</li>
+ *   <li>page title and URL name: the "Page title" row of the "Meta-descriptions" table (text
+ *       before the first {@code |}); falls back to the first text paragraph below the logo;</li>
  *   <li>Component 1: the {@code H1} and {@code Image} rows;</li>
  *   <li>Component 2 (Key Finding): the {@code Unordered list} row, one bullet per paragraph.</li>
  * </ul>
@@ -36,6 +37,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     private static final Pattern H1_ELEMENT = Pattern.compile("(?i)^h\\s*1\\b.*");
     private static final Pattern IMAGE_ELEMENT = Pattern.compile("(?i)^image\\b.*");
     private static final Pattern UNORDERED_ELEMENT = Pattern.compile("(?i)^(unordered\\s*list|ul)\\b.*");
+    private static final Pattern PAGE_TITLE_ELEMENT = Pattern.compile("(?i)^page\\s*title\\b.*");
     private static final Pattern URL_HOST = Pattern.compile("^https?://[^/]+");
 
     @Override
@@ -54,7 +56,10 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     @Override
     public ContentDocument extract(NormalizedDocument doc) {
         List<DocBlock> blocks = doc.getBlocks();
-        String title = findTitle(blocks);
+        String title = DocTexts.pageTitleBeforePipe(findPageTitle(blocks));
+        if (title.isEmpty()) {
+            title = findTitle(blocks);
+        }
 
         Map<String, String> fields = new LinkedHashMap<>();
 
@@ -93,7 +98,33 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         return new ContentDocument(ID, title, new ArrayList<>(), pageName, "", fields);
     }
 
-    /** First paragraph before the first table that contains letters (skips the logo line). */
+    /**
+     * Raw "Page title" value from the "Meta-descriptions and AEM information" table
+     * (header {@code Info type | Content}); empty when absent.
+     */
+    private static String findPageTitle(List<DocBlock> blocks) {
+        for (DocBlock block : blocks) {
+            if (!(block instanceof TableBlock)) {
+                continue;
+            }
+            TableBlock table = (TableBlock) block;
+            if (table.getRows().isEmpty() || table.getRows().get(0).isEmpty()
+                    || !DocTexts.containsIgnoreCase(
+                            table.getRows().get(0).get(0).joinedText(), "Info type")) {
+                continue;
+            }
+            TableCell cell = cellFor(table, PAGE_TITLE_ELEMENT);
+            if (cell != null) {
+                String value = firstNonBlank(cell);
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return "";
+    }
+
+    /** Fallback: first paragraph before the first table that contains letters (skips the logo line). */
     private static String findTitle(List<DocBlock> blocks) {
         for (DocBlock block : blocks) {
             if (block instanceof TableBlock) {

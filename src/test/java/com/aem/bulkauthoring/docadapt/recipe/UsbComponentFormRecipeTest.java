@@ -30,7 +30,7 @@ class UsbComponentFormRecipeTest {
                 .extract(new SourceDocumentNormalizer().normalize(SAVINGS));
 
         assertEquals("usb-component-form", c.getRecipeId());
-        assertEquals("How to choose the right business savings account", c.getTitle());
+        assertEquals("How To Choose The Right Business Savings Account", c.getTitle());
         assertEquals("how-to-choose-the-right-business-savings-account", c.getPageName());
         assertEquals("<h1>How to choose the right business savings account</h1>",
                 c.field("headlineHtml"));
@@ -45,7 +45,8 @@ class UsbComponentFormRecipeTest {
         ContentDocument c = new UsbComponentFormRecipe()
                 .extract(new SourceDocumentNormalizer().normalize(POS));
 
-        assertEquals("How to use POS system offline during internet outage", c.getTitle());
+        assertEquals("How to use a POS system offline in an internet outage", c.getTitle());
+        assertEquals("how-to-use-a-pos-system-offline-in-an-internet-outage", c.getPageName());
         assertEquals("<h1>How to use a POS system offline in an internet outage</h1>",
                 c.field("headlineHtml"));
         assertTrue(c.field("imagePath").startsWith("/content/dam/usbank/"));

@@ -70,7 +70,7 @@ For USB documents laid out as `Component N: ...` headings, each followed by an `
 
 | Source | Template marker |
 |--------|-----------------|
-| First text paragraph below the logo | `/jcr:content/jcr:title`; the page name (URL / adapted file name) is its slug |
+| "Page title" row of the Meta-descriptions table (text before the first `\|`; falls back to the first text paragraph below the logo) | `/jcr:content/jcr:title`; the page name (URL / adapted file name) is its slug |
 | Component 1, row `H1`, content column | `.../headlinetext` as `<h1>...</h1>` |
 | Component 1, row `Image`, content column | `.../imagePath` in the same component as `headlinetext`; the `https://host` prefix is removed, the rest is kept |
 | Component 2 (Key Finding), row `Unordered list`, one paragraph per bullet | `.../bulletedLists/itemN/bulletedList` as `<p>...</p>` (bullet 1 goes to `item0`); applies to every Brief Overview component in the template, including the right-rail copy |
