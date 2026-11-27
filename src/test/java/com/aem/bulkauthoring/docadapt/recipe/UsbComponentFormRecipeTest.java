@@ -73,9 +73,9 @@ class UsbComponentFormRecipeTest {
         List<String> sections = c.sections();
         assertEquals(3, sections.size());
         assertTrue(sections.get(0).startsWith("<p>Starting and growing a business"));
-        assertTrue(sections.get(1).startsWith("<h2>Business savings account types</h2>"));
-        assertTrue(sections.get(2).startsWith("<h2>Identify business savings goals</h2>"));
-        assertTrue(sections.get(2).contains("<h3>Compare account interest rates</h3>"));
+        assertTrue(sections.get(1).startsWith(h2("Business savings account types")));
+        assertTrue(sections.get(2).startsWith(h2("Identify business savings goals")));
+        assertTrue(sections.get(2).contains(h3("Compare account interest rates")));
         assertFalse(c.blocksHtml().contains("Compare the rates"));
 
         assertTrue(c.field("takeawaysHeadingHtml").contains("Final takeaways and next steps"));
@@ -91,10 +91,10 @@ class UsbComponentFormRecipeTest {
         List<String> sections = c.sections();
         assertEquals(2, sections.size());
         String second = sections.get(1);
-        assertTrue(second.startsWith("<h2>What your POS needs to do during an outage</h2>"));
-        assertTrue(second.contains("<h3>How POS systems accept payments offline</h3>"));
+        assertTrue(second.startsWith(h2("What your POS needs to do during an outage")));
+        assertTrue(second.contains(h3("How POS systems accept payments offline")));
         assertTrue(second.contains("Track inventory even when internet is down"));
-        assertTrue(second.contains("<h3>How to prepare your POS system for an outage</h3>")
+        assertTrue(second.contains(h3("How to prepare your POS system for an outage"))
                 || second.contains("How to prepare your POS system for an outage"));
         assertTrue(second.contains("<ol>"));
         assertTrue(second.contains("<ul>"));
@@ -170,8 +170,8 @@ class UsbComponentFormRecipeTest {
         Map<String, String> v = bound.getPathToValue();
 
         assertTrue(v.get(text).startsWith("<p>Starting and growing a business"));
-        assertTrue(v.get(text + "#2").startsWith("<h2>Business savings account types</h2>"));
-        assertTrue(v.get(text + "#3").startsWith("<h2>Identify business savings goals</h2>"));
+        assertTrue(v.get(text + "#2").startsWith(h2("Business savings account types")));
+        assertTrue(v.get(text + "#3").startsWith(h2("Identify business savings goals")));
         assertEquals("", v.get(rightRailText));
         assertTrue(v.get(takeawayComp + "/heading").contains("Final takeaways and next steps"));
         assertTrue(v.get(takeawayComp + "/bulletedLists/item0/bulletedList")
@@ -214,5 +214,15 @@ class UsbComponentFormRecipeTest {
 
     private static long countPrefix(ContentDocument c, String prefix) {
         return c.getFields().keySet().stream().filter(k -> k.startsWith(prefix)).count();
+    }
+
+    private static String h2(String text) {
+        return "<h2><span class=\"text-color-primary\"><span class=\"heading medium\">"
+                + text + "</span></span></h2>";
+    }
+
+    private static String h3(String text) {
+        return "<h3><span class=\"text-color-primary\"><span class=\"heading small\">"
+                + text + "</span></span></h3>";
     }
 }

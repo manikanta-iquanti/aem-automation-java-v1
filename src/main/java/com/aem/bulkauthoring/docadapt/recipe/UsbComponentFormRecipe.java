@@ -318,7 +318,18 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                 section++;
             }
             ensureSection();
-            out.units.add(ContentUnit.heading(level, text).inSection(section));
+            out.units.add(articleHeading(level, text).inSection(section));
+        }
+
+        /** H2 and H3 in text modules carry the site's heading spans; other levels stay plain. */
+        private ContentUnit articleHeading(int level, FormattedText text) {
+            if (level == 2) {
+                return ContentUnit.styledHeading(2, text, "medium");
+            }
+            if (level == 3) {
+                return ContentUnit.styledHeading(3, text, "small");
+            }
+            return ContentUnit.heading(level, text);
         }
 
         private void body(TableCell content) {

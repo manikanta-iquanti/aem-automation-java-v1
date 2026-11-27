@@ -182,6 +182,10 @@
     tab.addEventListener("click", () => {
       if (tab.disabled || tab.hidden) return;
       showTab(tab.dataset.tab);
+      if (tab.dataset.tab === "adapt") {
+        // Templates are generated while the Studio is running; pick up new ones without a restart.
+        loadAdaptTemplates(true).catch(() => {});
+      }
     });
   });
 
@@ -734,6 +738,7 @@
         renderTemplatePreview(result.blocks || []);
         setPreviewAvailable(true);
         status.textContent = "Template ready";
+        loadAdaptTemplates().catch(() => {});
       } catch (e) {
         status.textContent = "Selection saved. Generate failed: " + e.message;
       }
@@ -937,9 +942,11 @@
     }
   }
 
-  async function loadAdaptTemplates() {
+  // keepSelection: keep the template the author already picked (used when re-opening the tab).
+  async function loadAdaptTemplates(keepSelection) {
     const select = $("adaptTemplate");
     if (!select) return;
+    const previous = keepSelection ? select.value : "";
     try {
       const data = await api("/api/adapt/templates");
       const templates = data.templates || [];
@@ -957,6 +964,9 @@
       if (state.selectedId) {
         const match = templates.find((t) => t.id === state.selectedId);
         if (match) select.value = match.path || match.id;
+      }
+      if (previous && templates.some((t) => (t.path || t.id) === previous)) {
+        select.value = previous;
       }
     } catch (e) {
       select.innerHTML = `<option value="">${esc(e.message)}</option>`;

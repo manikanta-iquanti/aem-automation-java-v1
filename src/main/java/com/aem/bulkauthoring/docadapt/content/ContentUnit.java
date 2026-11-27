@@ -22,13 +22,15 @@ public final class ContentUnit {
     private final List<FormattedText> items;
     private final boolean ordered;
     private final int section;
+    /** Optional heading style; when set the text is wrapped in the text-color/heading spans. */
+    private final String headingStyle;
 
     private ContentUnit(Role role,
                         FormattedText text,
                         int level,
                         List<FormattedText> items,
                         boolean ordered) {
-        this(role, text, level, items, ordered, 0);
+        this(role, text, level, items, ordered, 0, null);
     }
 
     private ContentUnit(Role role,
@@ -36,7 +38,8 @@ public final class ContentUnit {
                         int level,
                         List<FormattedText> items,
                         boolean ordered,
-                        int section) {
+                        int section,
+                        String headingStyle) {
         this.role = role;
         this.text = text == null ? FormattedText.empty() : text;
         this.level = level;
@@ -44,11 +47,12 @@ public final class ContentUnit {
                 items == null ? List.of() : items));
         this.ordered = ordered;
         this.section = Math.max(0, section);
+        this.headingStyle = headingStyle;
     }
 
     /** Same unit tagged with a 1-based source section; 0 means the source has no sections. */
     public ContentUnit inSection(int section) {
-        return new ContentUnit(role, text, level, items, ordered, section);
+        return new ContentUnit(role, text, level, items, ordered, section, headingStyle);
     }
 
     public int getSection() {
@@ -62,6 +66,15 @@ public final class ContentUnit {
     public static ContentUnit heading(int level, FormattedText text) {
         int lvl = Math.min(6, Math.max(1, level));
         return new ContentUnit(Role.HEADING, text, lvl, List.of(), false);
+    }
+
+    /**
+     * Heading whose text is wrapped as
+     * {@code <hN><span class="text-color-primary"><span class="heading STYLE">text</span></span></hN>}.
+     */
+    public static ContentUnit styledHeading(int level, FormattedText text, String style) {
+        int lvl = Math.min(6, Math.max(1, level));
+        return new ContentUnit(Role.HEADING, text, lvl, List.of(), false, 0, style);
     }
 
     public static ContentUnit paragraph(String text) {
@@ -125,7 +138,12 @@ public final class ContentUnit {
         switch (role) {
             case HEADING:
                 String tag = "h" + level;
-                return "<" + tag + ">" + text.toHtml() + "</" + tag + ">";
+                String inner = text.toHtml();
+                if (headingStyle != null) {
+                    inner = "<span class=\"text-color-primary\"><span class=\"heading "
+                            + headingStyle + "\">" + inner + "</span></span>";
+                }
+                return "<" + tag + ">" + inner + "</" + tag + ">";
             case LIST:
                 String listTag = ordered ? "ol" : "ul";
                 StringBuilder sb = new StringBuilder();
