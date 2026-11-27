@@ -13,7 +13,9 @@ import com.aem.bulkauthoring.docadapt.model.TableCell;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -23,7 +25,10 @@ import java.util.regex.Pattern;
  *   <li>page title and URL name: the "Page title" row of the "Meta-descriptions" table (text
  *       before the first {@code |}); falls back to the first text paragraph below the logo;</li>
  *   <li>Component 1: the {@code H1} and {@code Image} rows;</li>
- *   <li>Component 2 (Key Finding): the {@code Unordered list} row, one bullet per paragraph.</li>
+ *   <li>Component 2 (Key Finding): the {@code Unordered list} row, one bullet per paragraph;</li>
+ *   <li>Component 3 (Article): one section per {@code H2} (one textmodule each). Rows after
+ *       the "Final takeaways" {@code H2} become takeaway items instead;</li>
+ *   <li>FAQs: each {@code Accordion title} row, then the following {@code P text} row.</li>
  * </ul>
  * Values are exposed as named fields on the {@link ContentDocument}.
  */
@@ -39,6 +44,10 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     private static final Pattern UNORDERED_ELEMENT = Pattern.compile("(?i)^(unordered\\s*list|ul)\\b.*");
     private static final Pattern PAGE_TITLE_ELEMENT = Pattern.compile("(?i)^page\\s*title\\b.*");
     private static final Pattern URL_HOST = Pattern.compile("^https?://[^/]+");
+    private static final Pattern COMPONENT_3 = Pattern.compile("(?i)^component\\s*3\\b.*");
+    private static final Pattern ANY_COMPONENT = Pattern.compile("(?i)^component\\s*\\d+\\b.*");
+    private static final Pattern FAQ_HEADING = Pattern.compile("(?i)^faqs?\\b.*");
+    private static final Pattern HEADING_LABEL = Pattern.compile("^h([1-6])$");
 
     @Override
     public String id() {
@@ -94,8 +103,280 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             }
         }
 
+        Article article = extractArticle(blocks);
+        if (!article.takeawaysHeadingHtml.isEmpty()) {
+            fields.put("takeawaysHeadingHtml", article.takeawaysHeadingHtml);
+        }
+        for (int i = 0; i < article.takeaways.size(); i++) {
+            fields.put("takeaway:" + (i + 1), article.takeaways.get(i));
+        }
+
+        extractFaqs(blocks, fields);
+
         String pageName = DocTexts.pageNameFromTitle(title);
-        return new ContentDocument(ID, title, new ArrayList<>(), pageName, "", fields);
+        return new ContentDocument(ID, title, article.units, pageName, "", fields);
+    }
+
+    /**
+     * Component 3 (Article). Every table between the "Component 3" heading and the next
+     * "Component N" heading is read as one stream of rows; text outside those tables is ignored.
+     * Each {@code H2} starts a new section (one textmodule). Rows with a blank or P-text Element
+     * continue the current section. Content before the first H2 is section 1. The
+     * "Final takeaways" {@code H2} ends the article text: its list items become takeaways.
+     */
+    private static Article extractArticle(List<DocBlock> blocks) {
+        ArticleReader reader = new ArticleReader();
+        for (TableBlock table : articleTables(blocks)) {
+            for (List<TableCell> row : table.getRows()) {
+                reader.row(row);
+            }
+        }
+        return reader.finish();
+    }
+
+    /** Tables from the "Component 3" heading up to the next "Component N" heading, in order. */
+    private static List<TableBlock> articleTables(List<DocBlock> blocks) {
+        return tablesAfterHeading(blocks, COMPONENT_3);
+    }
+
+    /**
+     * The FAQs table: {@code Accordion title} then {@code P text}, repeating.
+     * Titles are plain text ({@code faqTitle:N}); bodies are HTML ({@code faqBody:N}).
+     * A blank Element cell continues the current answer. The section {@code H2} is not an item.
+     */
+    private static void extractFaqs(List<DocBlock> blocks, Map<String, String> fields) {
+        int n = 0;
+        StringBuilder body = new StringBuilder();
+        for (TableBlock table : tablesAfterHeading(blocks, FAQ_HEADING)) {
+            for (List<TableCell> row : table.getRows()) {
+                if (row.size() < 2) {
+                    continue;
+                }
+                String label = normalizeLabel(row.get(0).joinedText());
+                if ("element".equals(label)) {
+                    continue;
+                }
+                if ("accordiontitle".equals(label)) {
+                    flushFaqBody(fields, n, body);
+                    n++;
+                    String titleText = firstNonBlank(row.get(1));
+                    if (!titleText.isEmpty()) {
+                        fields.put("faqTitle:" + n, titleText);
+                    }
+                } else if (label.isEmpty() || "ptext".equals(label)) {
+                    if (n == 0) {
+                        continue;
+                    }
+                    String html = cellHtml(row.get(1));
+                    if (html.isEmpty()) {
+                        continue;
+                    }
+                    if (body.length() > 0) {
+                        body.append('\n');
+                    }
+                    body.append(html);
+                }
+            }
+        }
+        flushFaqBody(fields, n, body);
+    }
+
+    private static void flushFaqBody(Map<String, String> fields, int n, StringBuilder body) {
+        if (n > 0 && body.length() > 0) {
+            fields.put("faqBody:" + n, body.toString());
+        }
+        body.setLength(0);
+    }
+
+    /** Paragraphs and Word lists in one cell, as HTML blocks separated by newlines. */
+    private static String cellHtml(TableCell content) {
+        StringBuilder sb = new StringBuilder();
+        List<FormattedText> listBuf = new ArrayList<>();
+        boolean listOrdered = false;
+        List<FormattedText> paras = content.getFormattedParagraphs();
+        List<TableCell.ListKind> kinds = content.getListKinds();
+        for (int i = 0; i < paras.size(); i++) {
+            FormattedText p = paras.get(i).trim();
+            if (p.isBlank()) {
+                continue;
+            }
+            TableCell.ListKind kind = kinds.get(i);
+            if (kind == TableCell.ListKind.NONE) {
+                appendList(sb, listBuf, listOrdered);
+                appendBlock(sb, ContentUnit.paragraph(p).toHtml());
+            } else {
+                boolean ordered = kind == TableCell.ListKind.ORDERED;
+                if (!listBuf.isEmpty() && ordered != listOrdered) {
+                    appendList(sb, listBuf, listOrdered);
+                }
+                listOrdered = ordered;
+                listBuf.add(p);
+            }
+        }
+        appendList(sb, listBuf, listOrdered);
+        return sb.toString();
+    }
+
+    private static void appendList(StringBuilder sb, List<FormattedText> buf, boolean ordered) {
+        if (buf.isEmpty()) {
+            return;
+        }
+        appendBlock(sb, ContentUnit.listFormatted(ordered, new ArrayList<>(buf)).toHtml());
+        buf.clear();
+    }
+
+    private static void appendBlock(StringBuilder sb, String html) {
+        if (html == null || html.isBlank()) {
+            return;
+        }
+        if (sb.length() > 0) {
+            sb.append('\n');
+        }
+        sb.append(html);
+    }
+
+    /** Tables from a heading paragraph up to the next "Component N" heading, in order. */
+    private static List<TableBlock> tablesAfterHeading(List<DocBlock> blocks, Pattern heading) {
+        List<TableBlock> out = new ArrayList<>();
+        boolean inside = false;
+        for (DocBlock block : blocks) {
+            if (block instanceof ParagraphBlock) {
+                String text = ((ParagraphBlock) block).getText();
+                String t = text == null ? "" : text.trim();
+                if (!inside && heading.matcher(t).matches()) {
+                    inside = true;
+                } else if (inside && ANY_COMPONENT.matcher(t).matches()) {
+                    break;
+                }
+            } else if (inside && block instanceof TableBlock) {
+                out.add((TableBlock) block);
+            }
+        }
+        return out;
+    }
+
+    /** Lower-case, letters and digits only: "P-text", "P text " and "p-text" all become "ptext". */
+    private static String normalizeLabel(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replace('\u00a0', ' ').toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    private static boolean isFinalTakeaways(String text) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains("final takeaways");
+    }
+
+    private static final class Article {
+        final List<ContentUnit> units = new ArrayList<>();
+        String takeawaysHeadingHtml = "";
+        final List<String> takeaways = new ArrayList<>();
+    }
+
+    /** Walks Component 3 rows in order, keeping the current section and list buffer. */
+    private static final class ArticleReader {
+        final Article out = new Article();
+        int section;
+        boolean takeawaysMode;
+        final List<FormattedText> listBuf = new ArrayList<>();
+        boolean listOrdered;
+        final List<FormattedText> takeawayItems = new ArrayList<>();
+        final List<FormattedText> takeawayParas = new ArrayList<>();
+
+        void row(List<TableCell> row) {
+            if (row.size() < 2) {
+                return;
+            }
+            String label = normalizeLabel(row.get(0).joinedText());
+            if ("element".equals(label)) {
+                return; // Element/Content header repeated at the top of each page
+            }
+            TableCell content = row.get(1);
+            Matcher h = HEADING_LABEL.matcher(label);
+            if (h.matches()) {
+                heading(Integer.parseInt(h.group(1)), content.joinedFormatted().trim());
+            } else if (label.isEmpty() || "ptext".equals(label)) {
+                body(content);
+            }
+            // Other element types (images, links, ...) are not part of the text modules.
+        }
+
+        private void heading(int level, FormattedText text) {
+            flushList();
+            if (text.isBlank()) {
+                return;
+            }
+            if (level == 2 && isFinalTakeaways(text.plainText())) {
+                takeawaysMode = true;
+                out.takeawaysHeadingHtml = ContentUnit.heading(2, text).toHtml();
+                return;
+            }
+            if (takeawaysMode) {
+                return;
+            }
+            if (level == 2) {
+                section++;
+            }
+            ensureSection();
+            out.units.add(ContentUnit.heading(level, text).inSection(section));
+        }
+
+        private void body(TableCell content) {
+            List<FormattedText> paras = content.getFormattedParagraphs();
+            List<TableCell.ListKind> kinds = content.getListKinds();
+            for (int i = 0; i < paras.size(); i++) {
+                FormattedText p = paras.get(i).trim();
+                if (p.isBlank()) {
+                    continue;
+                }
+                TableCell.ListKind kind = kinds.get(i);
+                if (takeawaysMode) {
+                    if (kind == TableCell.ListKind.NONE) {
+                        takeawayParas.add(p);
+                    } else {
+                        takeawayItems.add(p);
+                    }
+                    continue;
+                }
+                ensureSection();
+                if (kind == TableCell.ListKind.NONE) {
+                    flushList();
+                    out.units.add(ContentUnit.paragraph(p).inSection(section));
+                } else {
+                    boolean ordered = kind == TableCell.ListKind.ORDERED;
+                    if (!listBuf.isEmpty() && ordered != listOrdered) {
+                        flushList();
+                    }
+                    listOrdered = ordered;
+                    listBuf.add(p);
+                }
+            }
+        }
+
+        private void ensureSection() {
+            if (section == 0) {
+                section = 1;
+            }
+        }
+
+        private void flushList() {
+            if (listBuf.isEmpty()) {
+                return;
+            }
+            out.units.add(ContentUnit.listFormatted(listOrdered, new ArrayList<>(listBuf))
+                    .inSection(section));
+            listBuf.clear();
+        }
+
+        Article finish() {
+            flushList();
+            // Takeaways are the list items under the final H2; plain paragraphs only if none.
+            List<FormattedText> items = takeawayItems.isEmpty() ? takeawayParas : takeawayItems;
+            for (FormattedText item : items) {
+                out.takeaways.add(ContentUnit.paragraph(item).toHtml());
+            }
+            return out;
+        }
     }
 
     /**

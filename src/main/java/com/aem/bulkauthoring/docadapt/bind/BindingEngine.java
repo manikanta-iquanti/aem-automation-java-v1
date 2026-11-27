@@ -10,10 +10,12 @@ import com.aem.bulkauthoring.docadapt.mapping.SlotBinding;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -22,8 +24,16 @@ public final class BindingEngine {
 
     public static final String SECTION_SEPARATOR = "#";
     static final String FIELD_PREFIX = "field:";
+    /** Group 1: owning synopsis component path; group 2: zero-based item index. */
     private static final Pattern BULLET_ITEM =
-            Pattern.compile("/bulletedLists/item(\\d+)/bulletedList$");
+            Pattern.compile("^(.*)/bulletedLists/item(\\d+)/bulletedList$");
+    /** Group 1: 1-based accordion row, as in {@code row3-1}. */
+    private static final Pattern ACCORDION_ROW_TEXT =
+            Pattern.compile("/row\\d+-(\\d+)/[^/]+/text$");
+    /** Group 1: zero-based {@code defaultAccordionList/itemN}. */
+    private static final Pattern ACCORDION_TITLE =
+            Pattern.compile("/defaultAccordionList/item(\\d+)/ltpHeadingText$");
+    private static final String ARTICLE_TEXT_PROPERTY = "text";
 
     public BoundSlots bind(ContentDocument content,
                            SlotCatalog catalog,
@@ -81,15 +91,31 @@ public final class BindingEngine {
         Map<String, String> units = new LinkedHashMap<>();
         List<SlotBinding> bindings = new ArrayList<>();
 
-        java.util.Set<String> headlineParents = new java.util.HashSet<>();
+        Set<String> headlineParents = new HashSet<>();
         for (String path : catalog.getPaths()) {
             if ("headlinetext".equalsIgnoreCase(DocTexts.lastSegment(path))) {
                 headlineParents.add(DocTexts.parentPath(path));
             }
         }
 
-        for (String path : catalog.getPaths()) {
-            if (path == null) {
+        List<String> paths = catalog.getPaths();
+        String articleText = articleTextPath(catalog);
+        int articleIndex = articleText == null ? -1 : paths.indexOf(articleText);
+
+        // Synopsis components after the article text module are the final takeaways.
+        Set<String> takeawayComponents = new HashSet<>();
+        if (articleIndex >= 0) {
+            for (int i = articleIndex + 1; i < paths.size(); i++) {
+                Matcher m = BULLET_ITEM.matcher(String.valueOf(paths.get(i)));
+                if (m.find()) {
+                    takeawayComponents.add(m.group(1));
+                }
+            }
+        }
+
+        for (int i = 0; i < paths.size(); i++) {
+            String path = paths.get(i);
+            if (path == null || path.equals(articleText)) {
                 continue;
             }
             String prop = DocTexts.lastSegment(path);
@@ -102,16 +128,90 @@ public final class BindingEngine {
                     && headlineParents.contains(DocTexts.parentPath(path))) {
                 put(values, units, bindings, path, FIELD_PREFIX + "imagePath",
                         content.field("imagePath"));
+            } else if ("heading".equalsIgnoreCase(prop)
+                    && takeawayComponents.contains(DocTexts.parentPath(path))) {
+                put(values, units, bindings, path, FIELD_PREFIX + "takeawaysHeadingHtml",
+                        content.field("takeawaysHeadingHtml"));
+            } else if (bindAccordion(content, path, values, units, bindings)) {
+                // accordion row body or item title
             } else {
                 Matcher m = BULLET_ITEM.matcher(path);
                 if (m.find()) {
-                    String key = "bullet:" + (Integer.parseInt(m.group(1)) + 1);
+                    int item = Integer.parseInt(m.group(2)) + 1;
+                    boolean takeaway = articleIndex >= 0 && i > articleIndex;
+                    String key = (takeaway ? "takeaway:" : "bullet:") + item;
                     put(values, units, bindings, path, FIELD_PREFIX + key, content.field(key));
                 }
             }
         }
+
+        if (articleText != null) {
+            bindArticleSections(content, catalog, articleText, values, units, bindings);
+        }
         fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "usb-fields");
+    }
+
+    /**
+     * The template's article text module: the first {@code .../text} rich-text marker that is not
+     * in a right-rail column. Its sections are bound as {@code path}, {@code path#2}, ...
+     */
+    private static String articleTextPath(SlotCatalog catalog) {
+        for (String path : catalog.getPaths()) {
+            if (path == null || !ARTICLE_TEXT_PROPERTY.equalsIgnoreCase(DocTexts.lastSegment(path))) {
+                continue;
+            }
+            if (path.toLowerCase(Locale.ROOT).contains("/rightpar")) {
+                continue;
+            }
+            if (ACCORDION_ROW_TEXT.matcher(path).find()) {
+                continue;
+            }
+            SlotGroup g = catalog.groupForPath(path);
+            if (g != null && g.getRole() == SlotGroup.Role.RICH_TEXT
+                    && path.equals(g.getContentPath())) {
+                return path;
+            }
+        }
+        return null;
+    }
+
+    /** FAQ answer {@code N} goes to {@code row3-N}; FAQ title {@code N} goes to {@code item(N-1)}. */
+    private static boolean bindAccordion(ContentDocument content,
+                                         String path,
+                                         Map<String, String> values,
+                                         Map<String, String> units,
+                                         List<SlotBinding> bindings) {
+        Matcher row = ACCORDION_ROW_TEXT.matcher(path);
+        if (row.find()) {
+            String key = "faqBody:" + Integer.parseInt(row.group(1));
+            put(values, units, bindings, path, FIELD_PREFIX + key, content.field(key));
+            return true;
+        }
+        Matcher title = ACCORDION_TITLE.matcher(path);
+        if (title.find()) {
+            String key = "faqTitle:" + (Integer.parseInt(title.group(1)) + 1);
+            put(values, units, bindings, path, FIELD_PREFIX + key, content.field(key));
+            return true;
+        }
+        return false;
+    }
+
+    private static void bindArticleSections(ContentDocument content,
+                                            SlotCatalog catalog,
+                                            String base,
+                                            Map<String, String> values,
+                                            Map<String, String> units,
+                                            List<SlotBinding> bindings) {
+        List<String> sections = content.sections();
+        for (int i = 0; i < sections.size(); i++) {
+            int n = i + 1;
+            put(values, units, bindings, sectionPath(base, n), "section:" + n, sections.get(i));
+        }
+        SlotGroup g = catalog.groupForPath(base);
+        if (g != null) {
+            fillSatellites(g, null, values);
+        }
     }
 
     private static SlotGroup firstRichGroup(SlotCatalog catalog) {

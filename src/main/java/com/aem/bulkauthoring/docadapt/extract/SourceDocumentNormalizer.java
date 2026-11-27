@@ -52,19 +52,34 @@ public final class SourceDocumentNormalizer {
         return text != null && text.trim().matches("^\\d+[.)]\\s+.*");
     }
 
+    /** Word numbering of a table-cell paragraph: none, bullet, or ordered (any other format). */
+    private static TableCell.ListKind cellListKind(XWPFParagraph p) {
+        if (p.getNumID() == null) {
+            return TableCell.ListKind.NONE;
+        }
+        String fmt = p.getNumFmt();
+        if (fmt == null || fmt.isBlank() || "bullet".equalsIgnoreCase(fmt)
+                || "none".equalsIgnoreCase(fmt)) {
+            return TableCell.ListKind.BULLET;
+        }
+        return TableCell.ListKind.ORDERED;
+    }
+
     private static TableBlock readTable(XWPFTable table) {
         List<List<TableCell>> rows = new ArrayList<>();
         for (XWPFTableRow row : table.getRows()) {
             List<TableCell> cells = new ArrayList<>();
             for (XWPFTableCell cell : row.getTableCells()) {
                 List<FormattedText> paras = new ArrayList<>();
+                List<TableCell.ListKind> kinds = new ArrayList<>();
                 for (XWPFParagraph p : cell.getParagraphs()) {
                     FormattedText formatted = ParagraphTextReader.read(p);
                     if (!formatted.isBlank()) {
                         paras.add(formatted);
+                        kinds.add(cellListKind(p));
                     }
                 }
-                cells.add(TableCell.ofFormatted(paras));
+                cells.add(TableCell.ofFormatted(paras, kinds));
             }
             rows.add(cells);
         }
