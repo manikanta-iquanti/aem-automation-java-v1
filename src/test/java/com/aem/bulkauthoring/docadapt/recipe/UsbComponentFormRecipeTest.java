@@ -178,6 +178,10 @@ class UsbComponentFormRecipeTest {
                 .contains("Compare the rates:"));
         assertTrue(v.get(takeawayComp + "/bulletedLists/item1/bulletedList")
                 .contains("Know the requirements:"));
+        // The template has two items; the doc's 3rd and 4th takeaways continue the last marker.
+        assertEquals(c.field("takeaway:3"), v.get(takeawayComp + "/bulletedLists/item1/bulletedList#2"));
+        assertEquals(c.field("takeaway:4"), v.get(takeawayComp + "/bulletedLists/item1/bulletedList#3"));
+        assertFalse(v.containsKey(takeawayComp + "/bulletedLists/item1/bulletedList#4"));
     }
 
     @Test

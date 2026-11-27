@@ -167,7 +167,10 @@ public class BlueprintStudioService {
             node.put("path", component.getPath());
             node.put("resourceType", component.getResourceType());
             ArrayNode props = mapper.createArrayNode();
+            // The component checkbox covers its direct fields; nested multifield items
+            // (names containing '/') are opted in separately by the picker.
             int selectedCount = 0;
+            int directCount = 0;
             for (BlueprintProperty property : component.getProperties()) {
                 ObjectNode prop = mapper.createObjectNode();
                 prop.put("property", property.getName());
@@ -179,8 +182,11 @@ public class BlueprintStudioService {
                     format = selectedByType.get(typeKey);
                 }
                 prop.put("selected", format != null);
-                if (format != null) {
-                    selectedCount++;
+                if (property.getName().indexOf('/') < 0) {
+                    directCount++;
+                    if (format != null) {
+                        selectedCount++;
+                    }
                 }
                 prop.put("format", format != null
                         ? format.name()
@@ -189,10 +195,8 @@ public class BlueprintStudioService {
             }
             node.set("properties", props);
             node.put("excluded", excluded.contains(normalizePath(component.getPath())));
-            node.put("selected", selectedCount > 0
-                    && selectedCount == component.getProperties().size());
-            node.put("partial", selectedCount > 0
-                    && selectedCount < component.getProperties().size());
+            node.put("selected", selectedCount > 0 && selectedCount == directCount);
+            node.put("partial", selectedCount > 0 && selectedCount < directCount);
             components.add(node);
         }
         root.set("components", components);

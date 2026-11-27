@@ -23,6 +23,8 @@ import java.util.Map;
 public class BlueprintUpdater {
 
     private static final String SECTION_SEPARATOR = "#";
+    private static final java.util.regex.Pattern ITEM_NAME =
+            java.util.regex.Pattern.compile("^item(\\d+)$");
 
     private static final List<String> INSTANCE_PROPERTIES = List.of(
             "jcr:uuid",
@@ -202,7 +204,9 @@ public class BlueprintUpdater {
         });
         while (names.size() < section) {
             int n = names.size() + 1;
-            String name = freeName(container, baseName + "_" + n);
+            String name = ITEM_NAME.matcher(baseName).matches()
+                    ? nextItemName(container)
+                    : freeName(container, baseName + "_" + n);
             ObjectNode clone = ((ObjectNode) base).deepCopy();
             stripInstanceProperties(clone);
             insertAfter(container, names.get(names.size() - 1), name, clone);
@@ -210,6 +214,19 @@ public class BlueprintUpdater {
         }
         return componentPath.substring(0, componentPath.lastIndexOf('/') + 1)
                 + names.get(section - 1) + "/" + property;
+    }
+
+    /** Multifield items are named item0, item1, ...; a cloned item continues that sequence. */
+    private static String nextItemName(ObjectNode container) {
+        int max = -1;
+        Iterator<String> names = container.fieldNames();
+        while (names.hasNext()) {
+            java.util.regex.Matcher m = ITEM_NAME.matcher(names.next());
+            if (m.matches()) {
+                max = Math.max(max, Integer.parseInt(m.group(1)));
+            }
+        }
+        return "item" + (max + 1);
     }
 
     private static String freeName(ObjectNode container, String candidate) {

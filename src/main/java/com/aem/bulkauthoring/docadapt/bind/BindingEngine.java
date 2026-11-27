@@ -10,6 +10,7 @@ import com.aem.bulkauthoring.docadapt.mapping.SlotBinding;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -145,11 +146,51 @@ public final class BindingEngine {
             }
         }
 
+        bindExtraItems(content, paths, articleIndex, values, units, bindings);
         if (articleText != null) {
             bindArticleSections(content, catalog, articleText, values, units, bindings);
         }
         fillMetaDescription(content, catalog, values, units, bindings);
         return new BoundSlots(values, units, bindings, "usb-fields");
+    }
+
+    /**
+     * The source can have more list items than the template has item markers. The extras are
+     * bound as {@code <last item marker>#2}, {@code #3}, ...; the filler repeats the marker and
+     * the package builder clones the last item node, so the list grows to the document's size.
+     */
+    private static void bindExtraItems(ContentDocument content,
+                                       List<String> paths,
+                                       int articleIndex,
+                                       Map<String, String> values,
+                                       Map<String, String> units,
+                                       List<SlotBinding> bindings) {
+        Map<String, String> lastItemPath = new LinkedHashMap<>();
+        Map<String, Integer> lastItemIndex = new LinkedHashMap<>();
+        Map<String, Boolean> takeaway = new HashMap<>();
+        for (int i = 0; i < paths.size(); i++) {
+            Matcher m = BULLET_ITEM.matcher(String.valueOf(paths.get(i)));
+            if (!m.find()) {
+                continue;
+            }
+            String component = m.group(1);
+            int index = Integer.parseInt(m.group(2));
+            if (index >= lastItemIndex.getOrDefault(component, -1)) {
+                lastItemIndex.put(component, index);
+                lastItemPath.put(component, paths.get(i));
+            }
+            takeaway.put(component, articleIndex >= 0 && i > articleIndex);
+        }
+        for (Map.Entry<String, String> entry : lastItemPath.entrySet()) {
+            String prefix = takeaway.get(entry.getKey()) ? "takeaway:" : "bullet:";
+            int templateItems = lastItemIndex.get(entry.getKey()) + 1;
+            for (int item = templateItems + 1; !content.field(prefix + item).isBlank(); item++) {
+                put(values, units, bindings,
+                        sectionPath(entry.getValue(), item - templateItems + 1),
+                        FIELD_PREFIX + prefix + item,
+                        content.field(prefix + item));
+            }
+        }
     }
 
     /**
