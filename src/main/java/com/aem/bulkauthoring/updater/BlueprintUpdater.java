@@ -23,8 +23,13 @@ import java.util.Map;
 public class BlueprintUpdater {
 
     private static final String SECTION_SEPARATOR = "#";
+    /** {@code <component path>#exclude} with value true removes that component. */
+    private static final String EXCLUDE_SUFFIX = SECTION_SEPARATOR + "exclude";
     private static final java.util.regex.Pattern ITEM_NAME =
             java.util.regex.Pattern.compile("^item(\\d+)$");
+    /** Accordion row wrapper, for example {@code row3-2}: group 1 is {@code row3}, group 2 is 2. */
+    private static final java.util.regex.Pattern ROW_NAME =
+            java.util.regex.Pattern.compile("^(row\\d+)-(\\d+)$");
 
     private static final List<String> INSTANCE_PROPERTIES = List.of(
             "jcr:uuid",
@@ -59,6 +64,15 @@ public class BlueprintUpdater {
             Map<String, FieldFormat> formatMap =
                     formats == null ? Collections.emptyMap() : formats;
 
+            // Excluded components go first so cloned rows/items continue from what remains.
+            if (excludedPaths != null) {
+                for (String excluded : excludedPaths) {
+                    removePath(copy, excluded);
+                }
+            }
+            removeDirectedExclusions(copy, valuesByPath);
+            pruneUnselectedItems(copy, formatMap.keySet());
+
             Map<String, List<String>> sectionCopies = new HashMap<>();
             for (Map.Entry<String, String> entry : valuesByPath.entrySet()) {
                 String path = entry.getKey();
@@ -74,12 +88,6 @@ public class BlueprintUpdater {
                 }
                 FieldFormat format = formatMap.getOrDefault(path, FieldFormat.PLAIN);
                 applyPath(copy, path, entry.getValue(), format);
-            }
-
-            if (excludedPaths != null) {
-                for (String excluded : excludedPaths) {
-                    removePath(copy, excluded);
-                }
             }
 
             if (outputFile.getParentFile() != null) {
@@ -172,6 +180,8 @@ public class BlueprintUpdater {
     /**
      * Property path inside the clone of the base path's component for section {@code n}.
      * Clones are inserted as siblings directly after the previous section's component.
+     * When the component sits in a {@code rowX-N} wrapper (accordion rows), the wrapper is
+     * the unit that is cloned, so the copy is {@code rowX-(N+1)} with the same inner component.
      */
     private String sectionTarget(ObjectNode root,
                                  String basePath,
@@ -181,22 +191,28 @@ public class BlueprintUpdater {
         if (segments.length < 3) {
             return null;
         }
+        int unit = segments.length - 2;
+        if (segments.length >= 4 && ROW_NAME.matcher(segments[segments.length - 3]).matches()) {
+            unit = segments.length - 3;
+        }
         ObjectNode container = root;
-        for (int i = 0; i < segments.length - 2; i++) {
+        for (int i = 0; i < unit; i++) {
             JsonNode child = container.get(segments[i]);
             if (child == null || !child.isObject()) {
                 return null;
             }
             container = (ObjectNode) child;
         }
-        String baseName = segments[segments.length - 2];
-        String property = segments[segments.length - 1];
+        String baseName = segments[unit];
+        String property = String.join("/",
+                java.util.Arrays.copyOfRange(segments, unit + 1, segments.length));
         JsonNode base = container.get(baseName);
         if (base == null || !base.isObject()) {
             return null;
         }
 
-        String componentPath = basePath.substring(0, basePath.lastIndexOf('/'));
+        String parentPath = "/" + String.join("/", java.util.Arrays.copyOfRange(segments, 0, unit));
+        String componentPath = parentPath + "/" + baseName;
         List<String> names = sectionCopies.computeIfAbsent(componentPath, k -> {
             List<String> list = new ArrayList<>();
             list.add(baseName);
@@ -204,16 +220,85 @@ public class BlueprintUpdater {
         });
         while (names.size() < section) {
             int n = names.size() + 1;
-            String name = ITEM_NAME.matcher(baseName).matches()
-                    ? nextItemName(container)
-                    : freeName(container, baseName + "_" + n);
+            String name;
+            if (ITEM_NAME.matcher(baseName).matches()) {
+                name = nextItemName(container);
+            } else if (ROW_NAME.matcher(baseName).matches()) {
+                name = nextRowName(container, baseName);
+            } else {
+                name = freeName(container, baseName + "_" + n);
+            }
             ObjectNode clone = ((ObjectNode) base).deepCopy();
             stripInstanceProperties(clone);
             insertAfter(container, names.get(names.size() - 1), name, clone);
             names.add(name);
         }
-        return componentPath.substring(0, componentPath.lastIndexOf('/') + 1)
-                + names.get(section - 1) + "/" + property;
+        return parentPath + "/" + names.get(section - 1) + "/" + property;
+    }
+
+    /** Applies {@code <component>#exclude} directives and takes them out of the value map. */
+    private void removeDirectedExclusions(ObjectNode root, Map<String, String> valuesByPath) {
+        Iterator<Map.Entry<String, String>> it = valuesByPath.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, String> entry = it.next();
+            if (!entry.getKey().endsWith(EXCLUDE_SUFFIX)) {
+                continue;
+            }
+            if ("true".equalsIgnoreCase(entry.getValue().trim())) {
+                removePath(root, entry.getKey().substring(
+                        0, entry.getKey().length() - EXCLUDE_SUFFIX.length()));
+            }
+            it.remove();
+        }
+    }
+
+    /**
+     * When only some items of a multifield (itemN) have selected fields, the unselected items
+     * are template samples that the page should not keep. Lists with nothing selected are left
+     * as they are.
+     */
+    private static void pruneUnselectedItems(ObjectNode root, Iterable<String> selectedPaths) {
+        Map<String, java.util.Set<String>> keep = new LinkedHashMap<>();
+        for (String path : selectedPaths) {
+            String[] seg = path.startsWith("/") ? path.substring(1).split("/") : path.split("/");
+            if (seg.length >= 3 && ITEM_NAME.matcher(seg[seg.length - 2]).matches()) {
+                String parent = String.join("/",
+                        java.util.Arrays.copyOfRange(seg, 0, seg.length - 2));
+                keep.computeIfAbsent(parent, k -> new java.util.HashSet<>()).add(seg[seg.length - 2]);
+            }
+        }
+        for (Map.Entry<String, java.util.Set<String>> entry : keep.entrySet()) {
+            JsonNode node = root;
+            for (String segment : entry.getKey().split("/")) {
+                node = node == null ? null : node.get(segment);
+            }
+            if (!(node instanceof ObjectNode)) {
+                continue;
+            }
+            List<String> drop = new ArrayList<>();
+            node.fieldNames().forEachRemaining(name -> {
+                if (ITEM_NAME.matcher(name).matches() && !entry.getValue().contains(name)) {
+                    drop.add(name);
+                }
+            });
+            ((ObjectNode) node).remove(drop);
+        }
+    }
+
+    /** Accordion rows are named rowX-1, rowX-2, ...; a cloned row continues that sequence. */
+    private static String nextRowName(ObjectNode container, String baseName) {
+        java.util.regex.Matcher base = ROW_NAME.matcher(baseName);
+        base.matches();
+        String prefix = base.group(1);
+        int max = 0;
+        Iterator<String> names = container.fieldNames();
+        while (names.hasNext()) {
+            java.util.regex.Matcher m = ROW_NAME.matcher(names.next());
+            if (m.matches() && m.group(1).equals(prefix)) {
+                max = Math.max(max, Integer.parseInt(m.group(2)));
+            }
+        }
+        return prefix + "-" + (max + 1);
     }
 
     /** Multifield items are named item0, item1, ...; a cloned item continues that sequence. */

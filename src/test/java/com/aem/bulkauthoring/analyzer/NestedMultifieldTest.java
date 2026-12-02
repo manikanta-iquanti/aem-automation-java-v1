@@ -63,7 +63,9 @@ class NestedMultifieldTest {
                         block(base + "#2", "three"),
                         block(base + "#3", "four")),
                 out,
-                Map.of(base, FieldFormat.PLAIN));
+                Map.of(base, FieldFormat.PLAIN,
+                        "/jcr:content/root/synopsis/bulletedLists/item0/bulletedList",
+                        FieldFormat.PLAIN));
 
         JsonNode lists = new ObjectMapper().readTree(out)
                 .path("jcr:content").path("root").path("synopsis").path("bulletedLists");
@@ -73,6 +75,58 @@ class NestedMultifieldTest {
         assertEquals("four", lists.path("item3").path("bulletedList").asText());
         assertFalse(lists.has("item1_2"));
         assertTrue(lists.has("item3"));
+    }
+
+    @Test
+    void accordionGrowsFromOneTitleItemAndOneRow(@TempDir Path dir) throws Exception {
+        String acc = "/jcr:content/root/acc";
+        String blueprint = "{\"jcr:content\":{\"root\":{\"acc\":{\"sling:resourceType\":\"site/acc\","
+                + "\"defaultAccordionList\":{"
+                + "\"item0\":{\"ltpHeadingText\":\"s0\"},"
+                + "\"item1\":{\"ltpHeadingText\":\"s1\"},"
+                + "\"item2\":{\"ltpHeadingText\":\"s2\"}},"
+                + "\"row3-1\":{\"sling:resourceType\":\"grid\",\"text\":{\"sling:resourceType\":\"site/text\",\"text\":\"b1\"}},"
+                + "\"row3-2\":{\"sling:resourceType\":\"grid\",\"text_copy\":{\"sling:resourceType\":\"site/text\",\"text\":\"b2\"}},"
+                + "\"row3-3\":{\"sling:resourceType\":\"grid\",\"text_copy\":{\"sling:resourceType\":\"site/text\",\"text\":\"b3\"}}"
+                + "}}}}";
+        Path file = dir.resolve("acc.json");
+        Files.writeString(file, blueprint);
+        String title = acc + "/defaultAccordionList/item0/ltpHeadingText";
+        String body = acc + "/row3-1/text/text";
+        File out = dir.resolve("acc-out.json").toFile();
+        new BlueprintUpdater().update(file.toFile(),
+                List.of(block(title, "Q1"), block(title + "#2", "Q2"), block(title + "#3", "Q3"),
+                        block(body, "<p>A1</p>"), block(body + "#2", "<p>A2</p>"),
+                        block(body + "#3", "<p>A3</p>")),
+                out,
+                Map.of(title, FieldFormat.PLAIN, body, FieldFormat.HTML),
+                List.of(acc + "/row3-2", acc + "/row3-3"));
+
+        JsonNode a = new ObjectMapper().readTree(out).path("jcr:content").path("root").path("acc");
+        JsonNode items = a.path("defaultAccordionList");
+        assertEquals("Q1", items.path("item0").path("ltpHeadingText").asText());
+        assertEquals("Q2", items.path("item1").path("ltpHeadingText").asText());
+        assertEquals("Q3", items.path("item2").path("ltpHeadingText").asText());
+        assertFalse(items.has("item3"));
+        assertEquals("<p>A1</p>", a.path("row3-1").path("text").path("text").asText());
+        assertEquals("<p>A2</p>", a.path("row3-2").path("text").path("text").asText());
+        assertEquals("<p>A3</p>", a.path("row3-3").path("text").path("text").asText());
+        assertFalse(a.has("row3-4"));
+    }
+
+    @Test
+    void excludeDirectiveRemovesTheComponentAndIsNotWrittenAsAValue(@TempDir Path dir) throws Exception {
+        File out = dir.resolve("excl-out.json").toFile();
+        new BlueprintUpdater().update(write(dir),
+                List.of(block("/jcr:content/root/synopsis/heading", "ignored"),
+                        block("/jcr:content/root/synopsis#exclude", "true"),
+                        block("/jcr:content/root/hero/title", "Kept")),
+                out, Map.of());
+
+        JsonNode root = new ObjectMapper().readTree(out).path("jcr:content").path("root");
+        assertFalse(root.has("synopsis"));
+        assertFalse(root.has("synopsis#exclude"));
+        assertEquals("Kept", root.path("hero").path("title").asText());
     }
 
     private static File write(Path dir) throws Exception {

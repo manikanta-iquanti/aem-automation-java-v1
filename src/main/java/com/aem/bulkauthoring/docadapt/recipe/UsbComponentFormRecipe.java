@@ -15,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,6 +47,8 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     private static final Pattern URL_HOST = Pattern.compile("^https?://[^/]+");
     private static final Pattern COMPONENT_3 = Pattern.compile("(?i)^component\\s*3\\b.*");
     private static final Pattern ANY_COMPONENT = Pattern.compile("(?i)^component\\s*\\d+\\b.*");
+    /** Element labels that start a new FAQ item (the accordion trigger text). */
+    private static final Set<String> FAQ_TITLE_LABELS = Set.of("accordiontitle", "accordiontext", "h3");
     private static final Pattern FAQ_HEADING = Pattern.compile("(?i)^faqs?\\b.*");
     private static final Pattern HEADING_LABEL = Pattern.compile("^h([1-6])$");
 
@@ -140,7 +143,8 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     }
 
     /**
-     * The FAQs table: {@code Accordion title} then {@code P text}, repeating.
+     * The FAQs table: {@code Accordion title} (or {@code Accordion text} / {@code H3}) then
+     * {@code P text}, repeating.
      * Titles are plain text ({@code faqTitle:N}); bodies are HTML ({@code faqBody:N}).
      * A blank Element cell continues the current answer. The section {@code H2} is not an item.
      */
@@ -156,14 +160,14 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                 if ("element".equals(label)) {
                     continue;
                 }
-                if ("accordiontitle".equals(label)) {
+                if (FAQ_TITLE_LABELS.contains(label)) {
                     flushFaqBody(fields, n, body);
                     n++;
                     String titleText = firstNonBlank(row.get(1));
                     if (!titleText.isEmpty()) {
                         fields.put("faqTitle:" + n, titleText);
                     }
-                } else if (label.isEmpty() || "ptext".equals(label)) {
+                } else if (isFaqBodyLabel(label)) {
                     if (n == 0) {
                         continue;
                     }
@@ -179,6 +183,16 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             }
         }
         flushFaqBody(fields, n, body);
+    }
+
+    /**
+     * Any row after an FAQ question is part of its answer ("P text", a list, a blank continuation
+     * row, ...). Only section headings and non-text elements are skipped.
+     */
+    private static boolean isFaqBodyLabel(String label) {
+        return !label.matches("h[12]") && !label.startsWith("image")
+                && !label.startsWith("link") && !label.startsWith("button")
+                && !label.startsWith("cta");
     }
 
     private static void flushFaqBody(Map<String, String> fields, int n, StringBuilder body) {

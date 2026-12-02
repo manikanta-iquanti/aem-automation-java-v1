@@ -24,6 +24,11 @@ import java.util.regex.Pattern;
 public final class BindingEngine {
 
     public static final String SECTION_SEPARATOR = "#";
+    /**
+     * Directive marker {@code <component path>#exclude} with value {@code true}: the package
+     * builder removes that component from the page.
+     */
+    public static final String EXCLUDE_SUFFIX = SECTION_SEPARATOR + "exclude";
     static final String FIELD_PREFIX = "field:";
     /** Group 1: owning synopsis component path; group 2: zero-based item index. */
     private static final Pattern BULLET_ITEM =
@@ -147,6 +152,7 @@ public final class BindingEngine {
         }
 
         bindExtraItems(content, paths, articleIndex, values, units, bindings);
+        excludeAccordionsWithoutFaqs(content, paths, values);
         if (articleText != null) {
             bindArticleSections(content, catalog, articleText, values, units, bindings);
         }
@@ -189,6 +195,78 @@ public final class BindingEngine {
                         sectionPath(entry.getValue(), item - templateItems + 1),
                         FIELD_PREFIX + prefix + item,
                         content.field(prefix + item));
+            }
+        }
+        bindExtraAccordionItems(content, paths, ACCORDION_ROW_TEXT, 0, "faqBody:",
+                values, units, bindings);
+        bindExtraAccordionItems(content, paths, ACCORDION_TITLE, 1, "faqTitle:",
+                values, units, bindings);
+    }
+
+    /** A source without an FAQs section drops the accordion component from the page. */
+    private static void excludeAccordionsWithoutFaqs(ContentDocument content,
+                                                     List<String> paths,
+                                                     Map<String, String> values) {
+        for (String key : content.getFields().keySet()) {
+            if (key.startsWith("faqTitle:") || key.startsWith("faqBody:")) {
+                return;
+            }
+        }
+        for (String path : paths) {
+            for (Pattern marker : List.of(ACCORDION_ROW_TEXT, ACCORDION_TITLE)) {
+                Matcher m = marker.matcher(String.valueOf(path));
+                if (m.find()) {
+                    values.put(path.substring(0, m.start()) + EXCLUDE_SUFFIX, "true");
+                }
+            }
+        }
+    }
+
+    /**
+     * Same growth for FAQs: when the template keeps only the first accordion row / title item,
+     * FAQ 2..N continue as {@code <last marker>#2}, {@code #3}, ... The package builder clones
+     * the {@code rowX-N} wrapper and the {@code itemN} node, so both stay in step.
+     *
+     * @param indexOffset added to the number captured from the marker to get the FAQ count
+     *                    ({@code rowX-N} is 1-based, {@code itemN} is 0-based)
+     */
+    private static void bindExtraAccordionItems(ContentDocument content,
+                                                List<String> paths,
+                                                Pattern marker,
+                                                int indexOffset,
+                                                String keyPrefix,
+                                                Map<String, String> values,
+                                                Map<String, String> units,
+                                                List<SlotBinding> bindings) {
+        Map<String, String> lastPath = new LinkedHashMap<>();
+        Map<String, Integer> lastCount = new HashMap<>();
+        for (String path : paths) {
+            Matcher m = marker.matcher(String.valueOf(path));
+            if (!m.find()) {
+                continue;
+            }
+            String component = path.substring(0, m.start());
+            int count = Integer.parseInt(m.group(1)) + indexOffset;
+            if (count >= lastCount.getOrDefault(component, 0)) {
+                lastCount.put(component, count);
+                lastPath.put(component, path);
+            }
+        }
+        for (Map.Entry<String, String> entry : lastPath.entrySet()) {
+            int templateCount = lastCount.get(entry.getKey());
+            // Rows and titles must stay in step, so an FAQ missing one of them still gets its slot.
+            int faqCount = 0;
+            for (String key : content.getFields().keySet()) {
+                if (key.startsWith("faqTitle:") || key.startsWith("faqBody:")) {
+                    faqCount = Math.max(faqCount,
+                            Integer.parseInt(key.substring(key.indexOf(':') + 1)));
+                }
+            }
+            for (int n = templateCount + 1; n <= faqCount; n++) {
+                put(values, units, bindings,
+                        sectionPath(entry.getValue(), n - templateCount + 1),
+                        FIELD_PREFIX + keyPrefix + n,
+                        content.field(keyPrefix + n));
             }
         }
     }

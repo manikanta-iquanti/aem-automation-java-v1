@@ -216,6 +216,86 @@ class UsbComponentFormRecipeTest {
         assertEquals("", v.get("/jcr:content/root/other/blogTitle"));
     }
 
+    @Test
+    void extraFaqsContinueAfterTheSingleTemplateRowAndTitle() throws Exception {
+        ContentDocument c = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(POS));
+        String acc = "/jcr:content/root/responsivegrid/accordions_copy";
+        SlotCatalog catalog = SlotCatalog.fromPaths(List.of(
+                acc + "/defaultAccordionList/item0/ltpHeadingText",
+                acc + "/row3-1/text/text"));
+
+        Map<String, String> v = new BindingEngine().bind(c, catalog, List.of()).getPathToValue();
+
+        String title = acc + "/defaultAccordionList/item0/ltpHeadingText";
+        String body = acc + "/row3-1/text/text";
+        assertEquals(c.field("faqTitle:1"), v.get(title));
+        assertEquals(c.field("faqTitle:2"), v.get(title + "#2"));
+        assertFalse(v.containsKey(title + "#3"));
+        assertEquals(c.field("faqBody:1"), v.get(body));
+        assertEquals(c.field("faqBody:2"), v.get(body + "#2"));
+        assertFalse(v.containsKey(body + "#3"));
+    }
+
+    @Test
+    void faqAnswersAcceptAnyRowLabelAndAccordionTextOrH3Titles(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        File docx = dir.resolve("faq.docx").toFile();
+        try (org.apache.poi.xwpf.usermodel.XWPFDocument d = new org.apache.poi.xwpf.usermodel.XWPFDocument()) {
+            d.createParagraph().createRun().setText("FAQs");
+            org.apache.poi.xwpf.usermodel.XWPFTable t = d.createTable(1, 2);
+            t.getRow(0).getCell(0).setText("Element");
+            t.getRow(0).getCell(1).setText("Content");
+            String[][] rows = {
+                    {"H2", "Frequently asked questions"},
+                    {"Accordion text", "Question one?"},
+                    {"P text", "Answer one."},
+                    {"Accordion text", "Question two?"},
+                    {"Unordered list", "Answer two."},
+                    {"", "Answer two continued."},
+                    {"H3", "Question three?"},
+                    {"P-text", "Answer three."}};
+            for (String[] r : rows) {
+                org.apache.poi.xwpf.usermodel.XWPFTableRow row = t.createRow();
+                row.getCell(0).setText(r[0]);
+                row.getCell(1).setText(r[1]);
+            }
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(docx)) {
+                d.write(out);
+            }
+        }
+
+        ContentDocument c = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(docx));
+
+        assertEquals("Question one?", c.field("faqTitle:1"));
+        assertEquals("Question two?", c.field("faqTitle:2"));
+        assertEquals("Question three?", c.field("faqTitle:3"));
+        assertTrue(c.field("faqBody:1").contains("Answer one."));
+        assertTrue(c.field("faqBody:2").contains("Answer two."));
+        assertTrue(c.field("faqBody:2").contains("Answer two continued."));
+        assertTrue(c.field("faqBody:3").contains("Answer three."));
+        assertFalse(c.getFields().containsKey("faqTitle:4"));
+    }
+
+    @Test
+    void accordionIsExcludedOnlyWhenTheDocHasNoFaqs() throws Exception {
+        String acc = "/jcr:content/root/responsivegrid/accordions_copy";
+        SlotCatalog catalog = SlotCatalog.fromPaths(List.of(
+                acc + "/defaultAccordionList/item0/ltpHeadingText",
+                acc + "/row3-1/text/text"));
+
+        Map<String, String> none = new BindingEngine().bind(
+                new UsbComponentFormRecipe().extract(new SourceDocumentNormalizer().normalize(SAVINGS)),
+                catalog, List.of()).getPathToValue();
+        Map<String, String> some = new BindingEngine().bind(
+                new UsbComponentFormRecipe().extract(new SourceDocumentNormalizer().normalize(POS)),
+                catalog, List.of()).getPathToValue();
+
+        assertEquals("true", none.get(acc + BindingEngine.EXCLUDE_SUFFIX));
+        assertFalse(some.containsKey(acc + BindingEngine.EXCLUDE_SUFFIX));
+    }
+
     private static long countPrefix(ContentDocument c, String prefix) {
         return c.getFields().keySet().stream().filter(k -> k.startsWith(prefix)).count();
     }
