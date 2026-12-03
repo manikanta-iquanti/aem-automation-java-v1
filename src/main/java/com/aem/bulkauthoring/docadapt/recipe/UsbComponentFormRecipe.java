@@ -1,8 +1,10 @@
 package com.aem.bulkauthoring.docadapt.recipe;
 
+import com.aem.bulkauthoring.docadapt.bind.BindingEngine;
 import com.aem.bulkauthoring.docadapt.content.ContentDocument;
 import com.aem.bulkauthoring.docadapt.content.ContentUnit;
 import com.aem.bulkauthoring.docadapt.content.DocTexts;
+import com.aem.bulkauthoring.docadapt.content.ReadingTime;
 import com.aem.bulkauthoring.docadapt.model.DocBlock;
 import com.aem.bulkauthoring.docadapt.model.FormattedText;
 import com.aem.bulkauthoring.docadapt.model.NormalizedDocument;
@@ -50,6 +52,20 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
     /** Element labels that start a new FAQ item (the accordion trigger text). */
     private static final Set<String> FAQ_TITLE_LABELS = Set.of("accordiontitle", "accordiontext", "h3");
     private static final Pattern FAQ_HEADING = Pattern.compile("(?i)^faqs?\\b.*");
+    private static final Pattern PAGE_DESCRIPTION_ELEMENT =
+            Pattern.compile("(?i)^page\\s*description\\b.*");
+    private static final Pattern CANONICAL_URL_ELEMENT =
+            Pattern.compile("(?i)^canonical\\s*url\\b.*");
+    private static final Pattern INTERNAL_LINKING_TITLE =
+            Pattern.compile("(?i)^internal\\s*linking\\b.*");
+    private static final Pattern EACH_ITEM_LABEL =
+            Pattern.compile("(?i)^each\\s+list\\s+item\\b.*");
+    /** Field holding the HTML of column N (1-based) of the internal links block. */
+    static final String INTERNAL_LINKS_COLUMN = BindingEngine.INTERNAL_LINKS_COLUMN;
+    /** Field holding the styled content block {@code count} value for the used columns. */
+    static final String INTERNAL_LINKS_COUNT = BindingEngine.INTERNAL_LINKS_COUNT;
+    private static final int MAX_LINK_COLUMNS = 3;
+    private static final String[] COLUMN_COUNT_VALUES = {"1-oneup", "2-twoup", "3-threeup"};
     private static final Pattern HEADING_LABEL = Pattern.compile("^h([1-6])$");
 
     @Override
@@ -79,7 +95,8 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         if (component1 != null) {
             TableCell h1 = cellFor(component1, H1_ELEMENT);
             if (h1 != null && !h1.joinedFormatted().isBlank()) {
-                fields.put("headlineHtml", ContentUnit.heading(1, h1.joinedFormatted()).toHtml());
+                fields.put("headlineHtml",
+                        ContentUnit.heading(1, relative(h1.joinedFormatted())).inlineBold().toHtml());
             }
             TableCell image = cellFor(component1, IMAGE_ELEMENT);
             if (image != null) {
@@ -95,13 +112,13 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             TableCell list = cellFor(component2, UNORDERED_ELEMENT);
             if (list != null) {
                 int n = 0;
-                for (FormattedText p : list.getFormattedParagraphs()) {
+                for (FormattedText p : paragraphs(list)) {
                     FormattedText trimmed = p.trim();
                     if (trimmed.isBlank()) {
                         continue;
                     }
                     n++;
-                    fields.put("bullet:" + n, ContentUnit.paragraph(trimmed).toHtml());
+                    fields.put("bullet:" + n, ContentUnit.paragraph(trimmed).inlineBold().toHtml());
                 }
             }
         }
@@ -115,9 +132,33 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         }
 
         extractFaqs(blocks, fields);
+        extractInternalLinks(blocks, fields);
+
+        String canonical = relativeHref(findMetaValue(blocks, CANONICAL_URL_ELEMENT));
+        if (canonical != null && !canonical.isBlank()) {
+            fields.put("canonicalUrl", canonical.trim());
+        }
+        fields.put("blogReadTime", ReadingTime.label(readableText(article, fields)));
 
         String pageName = DocTexts.pageNameFromTitle(title);
-        return new ContentDocument(ID, title, article.units, pageName, "", fields);
+        return new ContentDocument(ID, title, article.units, pageName,
+                findMetaValue(blocks, PAGE_DESCRIPTION_ELEMENT), fields);
+    }
+
+    /** Everything a reader sees in the body: key finding, article, takeaways and FAQs. */
+    private static String readableText(Article article, Map<String, String> fields) {
+        StringBuilder sb = new StringBuilder();
+        for (ContentUnit unit : article.units) {
+            sb.append(unit.toHtml()).append(' ');
+        }
+        for (Map.Entry<String, String> e : fields.entrySet()) {
+            String key = e.getKey();
+            if (key.startsWith("bullet:") || key.startsWith("takeaway:")
+                    || key.startsWith("faqTitle:") || key.startsWith("faqBody:")) {
+                sb.append(e.getValue()).append(' ');
+            }
+        }
+        return sb.toString();
     }
 
     /**
@@ -207,7 +248,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         StringBuilder sb = new StringBuilder();
         List<FormattedText> listBuf = new ArrayList<>();
         boolean listOrdered = false;
-        List<FormattedText> paras = content.getFormattedParagraphs();
+        List<FormattedText> paras = paragraphs(content);
         List<TableCell.ListKind> kinds = content.getListKinds();
         for (int i = 0; i < paras.size(); i++) {
             FormattedText p = paras.get(i).trim();
@@ -217,7 +258,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             TableCell.ListKind kind = kinds.get(i);
             if (kind == TableCell.ListKind.NONE) {
                 appendList(sb, listBuf, listOrdered);
-                appendBlock(sb, ContentUnit.paragraph(p).toHtml());
+                appendBlock(sb, ContentUnit.paragraph(p).inlineBold().toHtml());
             } else {
                 boolean ordered = kind == TableCell.ListKind.ORDERED;
                 if (!listBuf.isEmpty() && ordered != listOrdered) {
@@ -235,7 +276,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         if (buf.isEmpty()) {
             return;
         }
-        appendBlock(sb, ContentUnit.listFormatted(ordered, new ArrayList<>(buf)).toHtml());
+        appendBlock(sb, ContentUnit.listFormatted(ordered, new ArrayList<>(buf)).inlineBold().toHtml());
         buf.clear();
     }
 
@@ -265,6 +306,36 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             } else if (inside && block instanceof TableBlock) {
                 out.add((TableBlock) block);
             }
+        }
+        return out;
+    }
+
+    /** usbank.com page links become site-relative so one page works on uat, stage and prod. */
+    private static final Pattern SITE_HOST =
+            Pattern.compile("(?i)^https?://(www\\.)?usbank\\.com(?=[/?#]|$)");
+
+    static String relativeHref(String href) {
+        if (href == null) {
+            return null;
+        }
+        String h = href.trim();
+        Matcher m = SITE_HOST.matcher(h);
+        if (!m.find()) {
+            return href;
+        }
+        String rest = h.substring(m.end());
+        return rest.startsWith("/") ? rest : "/" + rest;
+    }
+
+    private static FormattedText relative(FormattedText text) {
+        return text.mapHrefs(UsbComponentFormRecipe::relativeHref);
+    }
+
+    /** Formatted paragraphs of a cell with site links made relative. */
+    private static List<FormattedText> paragraphs(TableCell cell) {
+        List<FormattedText> out = new ArrayList<>();
+        for (FormattedText p : cell.getFormattedParagraphs()) {
+            out.add(relative(p));
         }
         return out;
     }
@@ -308,7 +379,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             TableCell content = row.get(1);
             Matcher h = HEADING_LABEL.matcher(label);
             if (h.matches()) {
-                heading(Integer.parseInt(h.group(1)), content.joinedFormatted().trim());
+                heading(Integer.parseInt(h.group(1)), relative(content.joinedFormatted()).trim());
             } else if (label.isEmpty() || "ptext".equals(label)) {
                 body(content);
             }
@@ -322,7 +393,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             }
             if (level == 2 && isFinalTakeaways(text.plainText())) {
                 takeawaysMode = true;
-                out.takeawaysHeadingHtml = ContentUnit.heading(2, text).toHtml();
+                out.takeawaysHeadingHtml = ContentUnit.heading(2, text).inlineBold().toHtml();
                 return;
             }
             if (takeawaysMode) {
@@ -332,7 +403,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                 section++;
             }
             ensureSection();
-            out.units.add(articleHeading(level, text).inSection(section));
+            out.units.add(articleHeading(level, text).inlineBold().inSection(section));
         }
 
         /** H2 and H3 in text modules carry the site's heading spans; other levels stay plain. */
@@ -347,7 +418,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
         }
 
         private void body(TableCell content) {
-            List<FormattedText> paras = content.getFormattedParagraphs();
+            List<FormattedText> paras = paragraphs(content);
             List<TableCell.ListKind> kinds = content.getListKinds();
             for (int i = 0; i < paras.size(); i++) {
                 FormattedText p = paras.get(i).trim();
@@ -366,7 +437,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                 ensureSection();
                 if (kind == TableCell.ListKind.NONE) {
                     flushList();
-                    out.units.add(ContentUnit.paragraph(p).inSection(section));
+                    out.units.add(ContentUnit.paragraph(p).inlineBold().inSection(section));
                 } else {
                     boolean ordered = kind == TableCell.ListKind.ORDERED;
                     if (!listBuf.isEmpty() && ordered != listOrdered) {
@@ -389,7 +460,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                 return;
             }
             out.units.add(ContentUnit.listFormatted(listOrdered, new ArrayList<>(listBuf))
-                    .inSection(section));
+                    .inlineBold().inSection(section));
             listBuf.clear();
         }
 
@@ -398,10 +469,98 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
             // Takeaways are the list items under the final H2; plain paragraphs only if none.
             List<FormattedText> items = takeawayItems.isEmpty() ? takeawayParas : takeawayItems;
             for (FormattedText item : items) {
-                out.takeaways.add(ContentUnit.paragraph(item).toHtml());
+                out.takeaways.add(ContentUnit.paragraph(item).inlineBold().toHtml());
             }
             return out;
         }
+    }
+
+    /**
+     * "Internal Linking Component" table: the {@code Unordered list} row has the link texts in
+     * column 2 and, under "Each list item is a link:", the hrefs in column 4 (one per item, in
+     * order). Links are split over at most {@value #MAX_LINK_COLUMNS} columns as evenly as
+     * possible (earlier columns take the extras) and stored as one HTML block per column.
+     */
+    private static void extractInternalLinks(List<DocBlock> blocks, Map<String, String> fields) {
+        for (DocBlock block : blocks) {
+            if (!(block instanceof TableBlock)) {
+                continue;
+            }
+            TableBlock table = (TableBlock) block;
+            if (table.getRows().isEmpty() || table.getRows().get(0).isEmpty()
+                    || !INTERNAL_LINKING_TITLE.matcher(
+                            table.getRows().get(0).get(0).joinedText().trim()).matches()) {
+                continue;
+            }
+            List<String> links = internalLinks(table);
+            if (links.isEmpty()) {
+                return;
+            }
+            int columns = Math.min(MAX_LINK_COLUMNS, links.size());
+            int base = links.size() / columns;
+            int extra = links.size() % columns;
+            int next = 0;
+            for (int c = 0; c < columns; c++) {
+                int size = base + (c < extra ? 1 : 0);
+                fields.put(INTERNAL_LINKS_COLUMN + (c + 1),
+                        "<p>" + String.join("<br>\n", links.subList(next, next + size)) + "</p>");
+                next += size;
+            }
+            fields.put(INTERNAL_LINKS_COUNT, COLUMN_COUNT_VALUES[columns - 1]);
+            return;
+        }
+    }
+
+    /** One {@code <a href>text</a>} (or plain text when no href is found) per list item. */
+    private static List<String> internalLinks(TableBlock table) {
+        List<String> out = new ArrayList<>();
+        for (List<TableCell> row : table.getRows()) {
+            if (row.size() < 2 || !UNORDERED_ELEMENT.matcher(
+                    row.get(0).joinedText().replace('\u00a0', ' ').trim()).matches()) {
+                continue;
+            }
+            List<FormattedText> hrefParas = new ArrayList<>();
+            if (row.size() >= 4) {
+                for (FormattedText p : paragraphs(row.get(3))) {
+                    if (!p.isBlank() && !EACH_ITEM_LABEL.matcher(p.plainText().trim()).matches()) {
+                        hrefParas.add(p.trim());
+                    }
+                }
+            }
+            int index = 0;
+            for (FormattedText item : paragraphs(row.get(1))) {
+                FormattedText trimmed = item.trim();
+                String text = trimmed.plainText().replace('\u00a0', ' ').trim();
+                if (text.isEmpty()) {
+                    continue;
+                }
+                String href = hrefFor(text, index, hrefParas);
+                index++;
+                out.add(href == null ? trimmed.toHtml(true) : trimmed.withHref(href).toHtml(true));
+            }
+            break;
+        }
+        return out;
+    }
+
+    /** Href of the paragraph with the same text, else the one at the same position. */
+    private static String hrefFor(String text, int index, List<FormattedText> hrefParas) {
+        String wanted = normalizeLabel(text);
+        for (FormattedText p : hrefParas) {
+            if (normalizeLabel(p.plainText()).equals(wanted) && firstHref(p) != null) {
+                return firstHref(p);
+            }
+        }
+        return index < hrefParas.size() ? firstHref(hrefParas.get(index)) : null;
+    }
+
+    private static String firstHref(FormattedText p) {
+        for (FormattedText.Segment segment : p.getSegments()) {
+            if (segment.getHref() != null && !segment.getHref().isBlank()) {
+                return segment.getHref();
+            }
+        }
+        return null;
     }
 
     /**
@@ -409,6 +568,11 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
      * (header {@code Info type | Content}); empty when absent.
      */
     private static String findPageTitle(List<DocBlock> blocks) {
+        return findMetaValue(blocks, PAGE_TITLE_ELEMENT);
+    }
+
+    /** Value (column 2, first non-blank paragraph) of a row of the meta-descriptions table. */
+    private static String findMetaValue(List<DocBlock> blocks, Pattern element) {
         for (DocBlock block : blocks) {
             if (!(block instanceof TableBlock)) {
                 continue;
@@ -419,7 +583,7 @@ public final class UsbComponentFormRecipe implements SourceRecipe {
                             table.getRows().get(0).get(0).joinedText(), "Info type")) {
                 continue;
             }
-            TableCell cell = cellFor(table, PAGE_TITLE_ELEMENT);
+            TableCell cell = cellFor(table, element);
             if (cell != null) {
                 String value = firstNonBlank(cell);
                 if (!value.isEmpty()) {

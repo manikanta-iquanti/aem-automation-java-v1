@@ -296,6 +296,216 @@ class UsbComponentFormRecipeTest {
         assertFalse(some.containsKey(acc + BindingEngine.EXCLUDE_SUFFIX));
     }
 
+    @Test
+    void boldInParagraphsAndListsIsKept(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        File docx = dir.resolve("bold.docx").toFile();
+        try (org.apache.poi.xwpf.usermodel.XWPFDocument d =
+                     new org.apache.poi.xwpf.usermodel.XWPFDocument()) {
+            d.createParagraph().createRun().setText("Component 2: Key Finding");
+            org.apache.poi.xwpf.usermodel.XWPFTable bullets = d.createTable(2, 2);
+            bullets.getRow(0).getCell(0).setText("Element");
+            bullets.getRow(0).getCell(1).setText("Content");
+            bullets.getRow(1).getCell(0).setText("Unordered list");
+            org.apache.poi.xwpf.usermodel.XWPFParagraph item =
+                    bullets.getRow(1).getCell(1).addParagraph();
+            org.apache.poi.xwpf.usermodel.XWPFRun lead = item.createRun();
+            lead.setBold(true);
+            lead.setText("Fees:");
+            item.createRun().setText(" none.");
+
+            d.createParagraph().createRun().setText("Component 3: Article");
+            org.apache.poi.xwpf.usermodel.XWPFTable article = d.createTable(2, 2);
+            article.getRow(0).getCell(0).setText("Element");
+            article.getRow(0).getCell(1).setText("Content");
+            article.getRow(1).getCell(0).setText("P text");
+            org.apache.poi.xwpf.usermodel.XWPFParagraph body =
+                    article.getRow(1).getCell(1).getParagraphs().get(0);
+            org.apache.poi.xwpf.usermodel.XWPFRun bodyLead = body.createRun();
+            bodyLead.setBold(true);
+            bodyLead.setText("Taking orders:");
+            body.createRun().setText(" Ring up items.");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(docx)) {
+                d.write(out);
+            }
+        }
+
+        ContentDocument c = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(docx));
+        assertEquals("<p><b>Fees:</b> none.</p>", c.field("bullet:1"));
+        assertTrue(c.blocksHtml().contains("<p><b>Taking orders:</b> Ring up items.</p>"));
+
+        ContentDocument pos = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(POS));
+        assertTrue(pos.blocksHtml().contains("<b>Taking orders:</b>"), pos.blocksHtml());
+    }
+
+    @Test
+    void siteLinksAreRelativeAndMetaDescriptionIsRead() throws Exception {
+        for (File doc : List.of(SAVINGS, POS)) {
+            ContentDocument c = new UsbComponentFormRecipe()
+                    .extract(new SourceDocumentNormalizer().normalize(doc));
+            assertFalse(c.getMetaDescription().isBlank(), doc.getName());
+            StringBuilder all = new StringBuilder(c.blocksHtml());
+            c.getFields().values().forEach(all::append);
+            assertFalse(all.toString().matches("(?is).*href=\"https?://(www\\.)?usbank\\.com.*"),
+                    doc.getName());
+            assertTrue(all.toString().contains("href=\"/"), doc.getName());
+        }
+        assertEquals("/a/b.html?x=1#y", UsbComponentFormRecipe.relativeHref("https://www.usbank.com/a/b.html?x=1#y"));
+        assertEquals("/", UsbComponentFormRecipe.relativeHref("http://www.usbank.com"));
+        assertEquals("https://cbb.appt-scheduler.usbank.com/service",
+                UsbComponentFormRecipe.relativeHref("https://cbb.appt-scheduler.usbank.com/service"));
+    }
+
+    @Test
+    void internalLinksSplitIntoThreeColumnsOfRelativeLinks() throws Exception {
+        ContentDocument c = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(POS));
+
+        assertEquals("3-threeup", c.field("internalLinksCount"));
+        assertFalse(c.getFields().containsKey("internalLinksCol:4"));
+        for (int i = 1; i <= 3; i++) {
+            String col = c.field("internalLinksCol:" + i);
+            assertTrue(col.startsWith("<p><a href=\"/"), col);
+            assertEquals(2, col.split("</a>", -1).length - 1, col);
+            assertFalse(col.contains("<ul>") || col.contains("<li>"), col);
+        }
+    }
+
+    @Test
+    void internalLinkColumnsAreBoundTrimmedGrownAndExcluded() {
+        String scb = "/jcr:content/root/responsivegrid/styledcontentblock";
+        String full = "/jcr:content/root/responsivegrid/fullspancontentblock";
+        SlotCatalog three = SlotCatalog.fromPaths(List.of(
+                scb + "/count",
+                scb + "/contentBlocks/item0/bodytext",
+                scb + "/contentBlocks/item1/bodytext",
+                scb + "/contentBlocks/item2/bodytext",
+                full + "/contentBlocks/item0/bodytext"));
+        SlotCatalog one = SlotCatalog.fromPaths(List.of(scb + "/contentBlocks/item0/bodytext"));
+
+        // 4 links: 2 + 1 + 1 columns
+        Map<String, String> v = new BindingEngine().bind(
+                linkDoc(3, "3-threeup"), three, List.of()).getPathToValue();
+        assertEquals("3-threeup", v.get(scb + "/count"));
+        assertEquals("c1", v.get(scb + "/contentBlocks/item0/bodytext"));
+        assertEquals("c3", v.get(scb + "/contentBlocks/item2/bodytext"));
+        assertEquals("", v.get(full + "/contentBlocks/item0/bodytext"));
+
+        // 2 columns: item2 removed, count follows
+        v = new BindingEngine().bind(linkDoc(2, "2-twoup"), three, List.of()).getPathToValue();
+        assertEquals("2-twoup", v.get(scb + "/count"));
+        assertEquals("true", v.get(scb + "/contentBlocks/item2" + BindingEngine.EXCLUDE_SUFFIX));
+        assertFalse(v.containsKey(scb + "/contentBlocks/item1" + BindingEngine.EXCLUDE_SUFFIX));
+
+        // template with one item grows to the needed columns
+        v = new BindingEngine().bind(linkDoc(3, "3-threeup"), one, List.of()).getPathToValue();
+        String item0 = scb + "/contentBlocks/item0/bodytext";
+        assertEquals("c1", v.get(item0));
+        assertEquals("c2", v.get(item0 + "#2"));
+        assertEquals("c3", v.get(item0 + "#3"));
+
+        // no Internal Linking section: the whole block is dropped
+        v = new BindingEngine().bind(linkDoc(0, ""), three, List.of()).getPathToValue();
+        assertEquals("true", v.get(scb + BindingEngine.EXCLUDE_SUFFIX));
+        assertFalse(v.containsKey(full + BindingEngine.EXCLUDE_SUFFIX));
+    }
+
+    @Test
+    void realBlueprintGetsMetaDescriptionAndRelativeLinkColumns(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        File blueprint = new File("input/blueprint/bb-usb-2-dec.json");
+        org.junit.jupiter.api.Assumptions.assumeTrue(blueprint.isFile());
+        String scb = "/jcr:content/root/responsivegrid/styledcontentblock";
+        String desc = "/jcr:content/jcr:description";
+        List<String> paths = List.of(desc, scb + "/count",
+                scb + "/contentBlocks/item0/bodytext",
+                scb + "/contentBlocks/item1/bodytext",
+                scb + "/contentBlocks/item2/bodytext");
+        ContentDocument c = new UsbComponentFormRecipe()
+                .extract(new SourceDocumentNormalizer().normalize(POS));
+        Map<String, String> bound = new BindingEngine()
+                .bind(c, SlotCatalog.fromPaths(paths), List.of()).getPathToValue();
+
+        File out = dir.resolve("out.json").toFile();
+        java.util.Map<String, com.aem.bulkauthoring.blueprint.FieldFormat> formats = new java.util.HashMap<>();
+        List<com.aem.bulkauthoring.model.document.DocumentBlock> blocks = new java.util.ArrayList<>();
+        for (String path : paths) {
+            formats.put(path, path.endsWith("bodytext")
+                    ? com.aem.bulkauthoring.blueprint.FieldFormat.HTML
+                    : com.aem.bulkauthoring.blueprint.FieldFormat.PLAIN);
+            com.aem.bulkauthoring.model.document.DocumentBlock b =
+                    new com.aem.bulkauthoring.model.document.DocumentBlock();
+            b.setId(path);
+            b.setValue(bound.get(path));
+            blocks.add(b);
+        }
+        String json = java.nio.file.Files.readString(blueprint.toPath()).replace("\u200b", "");
+        File clean = dir.resolve("bp.json").toFile();
+        java.nio.file.Files.writeString(clean.toPath(), json);
+        new com.aem.bulkauthoring.updater.BlueprintUpdater().update(clean, blocks, out, formats);
+
+        com.fasterxml.jackson.databind.JsonNode root =
+                new com.fasterxml.jackson.databind.ObjectMapper().readTree(out).path("jcr:content");
+        assertEquals(c.getMetaDescription(), root.path("jcr:description").asText());
+        com.fasterxml.jackson.databind.JsonNode block =
+                root.path("root").path("responsivegrid").path("styledcontentblock");
+        assertEquals("3-threeup", block.path("count").asText());
+        com.fasterxml.jackson.databind.JsonNode items = block.path("contentBlocks");
+        for (int i = 0; i < 3; i++) {
+            String html = items.path("item" + i).path("bodytext").asText();
+            assertTrue(html.startsWith("<p><a href=\"/"), html);
+            assertFalse(html.contains("usbank.com"), html);
+        }
+    }
+
+    @Test
+    void canonicalUrlIsRelativeAndReadTimeIsEstimatedForSampleDocs() throws Exception {
+        for (File doc : List.of(SAVINGS, POS)) {
+            ContentDocument c = new UsbComponentFormRecipe()
+                    .extract(new SourceDocumentNormalizer().normalize(doc));
+            assertTrue(c.field("canonicalUrl").startsWith("/business-banking/"), c.field("canonicalUrl"));
+            assertFalse(c.field("canonicalUrl").contains("usbank.com"));
+            assertTrue(c.field("blogReadTime").matches("\\d+ mins? read"), c.field("blogReadTime"));
+            int minutes = Integer.parseInt(c.field("blogReadTime").split(" ")[0]);
+            assertTrue(minutes >= 2 && minutes <= 30, doc.getName() + " " + minutes);
+        }
+    }
+
+    @Test
+    void pageLevelMarkersBindButSameNamedComponentPropertiesDoNot() {
+        String page = "/jcr:content";
+        String component = "/jcr:content/root/responsivegrid/box";
+        SlotCatalog catalog = SlotCatalog.fromPaths(List.of(
+                page + "/cq:canonicalUrl", page + "/blogReadTime",
+                component + "/blogReadTime", component + "/cq:canonicalUrl"));
+        Map<String, String> fields = new java.util.LinkedHashMap<>();
+        fields.put("canonicalUrl", "/a/b.html");
+        fields.put("blogReadTime", "4 mins read");
+        ContentDocument c = new ContentDocument(
+                "usb-component-form", "T", List.of(), "t", "", fields);
+
+        Map<String, String> v = new BindingEngine().bind(c, catalog, List.of()).getPathToValue();
+
+        assertEquals("/a/b.html", v.get(page + "/cq:canonicalUrl"));
+        assertEquals("4 mins read", v.get(page + "/blogReadTime"));
+        assertEquals("", v.get(component + "/blogReadTime"));
+        assertEquals("", v.get(component + "/cq:canonicalUrl"));
+    }
+
+    private static ContentDocument linkDoc(int columns, String count) {
+        Map<String, String> fields = new java.util.LinkedHashMap<>();
+        fields.put("headlineHtml", "<h1>x</h1>");
+        for (int i = 1; i <= columns; i++) {
+            fields.put("internalLinksCol:" + i, "c" + i);
+        }
+        if (columns > 0) {
+            fields.put("internalLinksCount", count);
+        }
+        return new ContentDocument("usb-component-form", "T", List.of(), "t", "", fields);
+    }
+
     private static long countPrefix(ContentDocument c, String prefix) {
         return c.getFields().keySet().stream().filter(k -> k.startsWith(prefix)).count();
     }

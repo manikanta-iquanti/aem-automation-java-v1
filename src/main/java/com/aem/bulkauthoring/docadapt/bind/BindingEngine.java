@@ -40,6 +40,17 @@ public final class BindingEngine {
     private static final Pattern ACCORDION_TITLE =
             Pattern.compile("/defaultAccordionList/item(\\d+)/ltpHeadingText$");
     private static final String ARTICLE_TEXT_PROPERTY = "text";
+    /** Page properties such as {@code /jcr:content/cq:canonicalUrl} sit directly under this node. */
+    private static final String PAGE_CONTENT_PATH = "/jcr:content";
+    /** Field prefix for the HTML of internal-links column N (1-based). */
+    public static final String INTERNAL_LINKS_COLUMN = "internalLinksCol:";
+    /** Field with the styled content block {@code count} value for the used columns. */
+    public static final String INTERNAL_LINKS_COUNT = "internalLinksCount";
+    /** Group 1: styled content block path; group 2: zero-based {@code contentBlocks/itemN}. */
+    private static final Pattern LINK_COLUMN_BODY = Pattern.compile(
+            "(?i)^(.*styledcontentblock[^/]*)/contentBlocks/item(\\d+)/bodytext$");
+    private static final Pattern LINK_COLUMN_COUNT =
+            Pattern.compile("(?i)^(.*styledcontentblock[^/]*)/count$");
 
     public BoundSlots bind(ContentDocument content,
                            SlotCatalog catalog,
@@ -127,6 +138,14 @@ public final class BindingEngine {
             String prop = DocTexts.lastSegment(path);
             if ("jcr:title".equalsIgnoreCase(prop)) {
                 put(values, units, bindings, path, "title", content.getTitle());
+            } else if (PAGE_CONTENT_PATH.equals(DocTexts.parentPath(path))
+                    && "cq:canonicalUrl".equalsIgnoreCase(prop)) {
+                put(values, units, bindings, path, FIELD_PREFIX + "canonicalUrl",
+                        content.field("canonicalUrl"));
+            } else if (PAGE_CONTENT_PATH.equals(DocTexts.parentPath(path))
+                    && "blogReadTime".equalsIgnoreCase(prop)) {
+                put(values, units, bindings, path, FIELD_PREFIX + "blogReadTime",
+                        content.field("blogReadTime"));
             } else if ("headlinetext".equalsIgnoreCase(prop)) {
                 put(values, units, bindings, path, FIELD_PREFIX + "headlineHtml",
                         content.field("headlineHtml"));
@@ -153,6 +172,7 @@ public final class BindingEngine {
 
         bindExtraItems(content, paths, articleIndex, values, units, bindings);
         excludeAccordionsWithoutFaqs(content, paths, values);
+        bindInternalLinks(content, paths, values, units, bindings);
         if (articleText != null) {
             bindArticleSections(content, catalog, articleText, values, units, bindings);
         }
@@ -201,6 +221,64 @@ public final class BindingEngine {
                 values, units, bindings);
         bindExtraAccordionItems(content, paths, ACCORDION_TITLE, 1, "faqTitle:",
                 values, units, bindings);
+    }
+
+    /**
+     * Internal links go to the styled content block's {@code contentBlocks/itemN/bodytext}, one
+     * column per item (the recipe has already split them over at most three columns). Template
+     * items beyond the used columns are removed, a template with fewer items grows by cloning
+     * the last one, and a source without the section drops the whole block.
+     */
+    private static void bindInternalLinks(ContentDocument content,
+                                          List<String> paths,
+                                          Map<String, String> values,
+                                          Map<String, String> units,
+                                          List<SlotBinding> bindings) {
+        int columns = 0;
+        while (!content.field(INTERNAL_LINKS_COLUMN + (columns + 1)).isBlank()) {
+            columns++;
+        }
+        Map<String, String> lastPath = new LinkedHashMap<>();
+        Map<String, Integer> lastIndex = new HashMap<>();
+        for (String path : paths) {
+            String p = String.valueOf(path);
+            Matcher body = LINK_COLUMN_BODY.matcher(p);
+            if (body.matches()) {
+                String component = body.group(1);
+                int index = Integer.parseInt(body.group(2));
+                if (columns == 0) {
+                    values.put(component + EXCLUDE_SUFFIX, "true");
+                } else if (index < columns) {
+                    String key = INTERNAL_LINKS_COLUMN + (index + 1);
+                    put(values, units, bindings, path, FIELD_PREFIX + key, content.field(key));
+                    if (index >= lastIndex.getOrDefault(component, -1)) {
+                        lastIndex.put(component, index);
+                        lastPath.put(component, path);
+                    }
+                } else {
+                    values.put(p.substring(0, p.lastIndexOf('/')) + EXCLUDE_SUFFIX, "true");
+                }
+                continue;
+            }
+            Matcher count = LINK_COLUMN_COUNT.matcher(p);
+            if (count.matches()) {
+                if (columns == 0) {
+                    values.put(count.group(1) + EXCLUDE_SUFFIX, "true");
+                } else {
+                    put(values, units, bindings, path, FIELD_PREFIX + INTERNAL_LINKS_COUNT,
+                            content.field(INTERNAL_LINKS_COUNT));
+                }
+            }
+        }
+        for (Map.Entry<String, String> entry : lastPath.entrySet()) {
+            int templateColumns = lastIndex.get(entry.getKey()) + 1;
+            for (int n = templateColumns + 1; n <= columns; n++) {
+                String key = INTERNAL_LINKS_COLUMN + n;
+                put(values, units, bindings,
+                        sectionPath(entry.getValue(), n - templateColumns + 1),
+                        FIELD_PREFIX + key, content.field(key));
+            }
+        }
     }
 
     /** A source without an FAQs section drops the accordion component from the page. */

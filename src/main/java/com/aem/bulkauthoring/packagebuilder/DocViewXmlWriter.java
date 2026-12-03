@@ -1,5 +1,6 @@
 package com.aem.bulkauthoring.packagebuilder;
 
+import com.aem.bulkauthoring.updater.JcrDates;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -72,6 +73,14 @@ public class DocViewXmlWriter {
             String key = entry.getKey();
             JsonNode value = entry.getValue();
 
+            if ("jcr:created".equals(key) && (isRoot || ("jcr:content".equals(name) && indent == 1))) {
+                // Only the page itself and its jcr:content keep the creation time, as a JCR date.
+                String jcrDate = value.isTextual() ? JcrDates.toJcrDate(value.asText()) : null;
+                if (jcrDate != null) {
+                    attributes.put(key, jcrDate);
+                }
+                continue;
+            }
             if (SKIP_PROPERTIES.contains(key)) {
                 continue;
             }

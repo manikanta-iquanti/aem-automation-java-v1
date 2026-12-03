@@ -90,6 +90,8 @@ public class BlueprintUpdater {
                 applyPath(copy, path, entry.getValue(), format);
             }
 
+            stampCreated(copy);
+
             if (outputFile.getParentFile() != null) {
                 outputFile.getParentFile().mkdirs();
             }
@@ -99,6 +101,18 @@ public class BlueprintUpdater {
 
         } catch (IOException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /** New pages are created now: page root and jcr:content get the current time. */
+    private static void stampCreated(ObjectNode page) {
+        String now = JcrDates.jsonNow();
+        if (page.has("jcr:created")) {
+            page.put("jcr:created", now);
+        }
+        JsonNode content = page.get("jcr:content");
+        if (content != null && content.isObject() && content.has("jcr:created")) {
+            ((ObjectNode) content).put("jcr:created", now);
         }
     }
 

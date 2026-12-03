@@ -237,8 +237,43 @@ public class BlueprintStudioService {
                 descriptionSample,
                 descriptionFormat,
                 descriptionFormat != null || blueprintHasDescription));
+        // Opt-in page fields: listed when the blueprint has them, ticked only once saved.
+        for (String name : OPT_IN_PAGE_PROPERTIES) {
+            String property = "/jcr:content/" + name;
+            FieldFormat saved = null;
+            for (Map<String, String> snap : profile.selectedPageFieldsSnapshot()) {
+                if (property.equals(snap.get("property"))) {
+                    saved = FieldFormat.valueOf(snap.get("format"));
+                }
+            }
+            String sample = blueprintPageProperty(blueprintFile, name);
+            if (sample != null || saved != null) {
+                pageFields.add(pageField(property, sample, saved, saved != null));
+            }
+        }
         root.set("pageFields", pageFields);
         return root;
+    }
+
+    /** Page properties offered in the picker only when the blueprint has them. */
+    private static final List<String> OPT_IN_PAGE_PROPERTIES =
+            List.of("cq:canonicalUrl", "blogReadTime");
+
+    /** Value of a {@code jcr:content} property in the blueprint, or null when it is absent. */
+    private String blueprintPageProperty(File blueprintFile, String name) {
+        if (blueprintFile == null || !blueprintFile.isFile()) {
+            return null;
+        }
+        try {
+            JsonNode content = mapper.readTree(blueprintFile).path("jcr:content");
+            if (!content.has(name)) {
+                return null;
+            }
+            JsonNode node = content.get(name);
+            return node == null || node.isNull() ? "" : node.asText("");
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private ObjectNode pageField(String property,
