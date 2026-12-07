@@ -2,6 +2,7 @@ package com.aem.bulkauthoring.docadapt.content;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -14,6 +15,7 @@ public final class ContentDocument {
     private final List<ContentUnit> blocks;
     private final String pageName;
     private final String metaDescription;
+    private final Map<String, String> fields;
 
     public ContentDocument(String recipeId, String title, List<ContentUnit> blocks) {
         this(recipeId, title, blocks, "", "");
@@ -24,6 +26,21 @@ public final class ContentDocument {
                            List<ContentUnit> blocks,
                            String pageName,
                            String metaDescription) {
+        this(recipeId, title, blocks, pageName, metaDescription, Map.of());
+    }
+
+    /**
+     * @param fields named values (for example {@code headlineHtml}, {@code imagePath},
+     *               {@code bullet:1}) that are bound to template markers by property name
+     */
+    public ContentDocument(String recipeId,
+                           String title,
+                           List<ContentUnit> blocks,
+                           String pageName,
+                           String metaDescription,
+                           Map<String, String> fields) {
+        this.fields = Collections.unmodifiableMap(new LinkedHashMap<>(
+                fields == null ? Map.<String, String>of() : fields));
         this.recipeId = recipeId == null ? "" : recipeId;
         this.title = title == null ? "" : title;
         this.blocks = Collections.unmodifiableList(new ArrayList<>(
@@ -51,6 +68,20 @@ public final class ContentDocument {
 
     public List<ContentUnit> getBlocks() {
         return blocks;
+    }
+
+    /** Named values bound by template property name; empty for most recipes. */
+    public Map<String, String> getFields() {
+        return fields;
+    }
+
+    public boolean hasFields() {
+        return !fields.isEmpty();
+    }
+
+    public String field(String key) {
+        String v = fields.get(key);
+        return v == null ? "" : v;
     }
 
     public String blocksHtml() {
@@ -113,6 +144,12 @@ public final class ContentDocument {
                     "section:" + (i + 1),
                     "Section " + (i + 1) + " (HTML)",
                     sections.get(i)));
+        }
+        for (Map.Entry<String, String> e : fields.entrySet()) {
+            out.add(new SelectableUnit(
+                    "field:" + e.getKey(),
+                    "Field " + e.getKey() + ": " + DocTexts.truncate(e.getValue(), 50),
+                    e.getValue()));
         }
         for (int i = 0; i < blocks.size(); i++) {
             ContentUnit block = blocks.get(i);

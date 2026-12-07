@@ -1042,6 +1042,28 @@ textarea:focus-visible,
 
 .comp-check { margin-top: 0.2rem; }
 
+.prop-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.6rem 0.85rem 0.6rem 2.15rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.prop-group .group-check {
+  accent-color: var(--electric);
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+.prop-group .prop-row { padding-left: 3.4rem; }
+
+.picker .component.is-excluded .prop-group > summary { opacity: 0.55; }
+
 .fmt-switch {
   display: inline-flex;
   gap: 2px;

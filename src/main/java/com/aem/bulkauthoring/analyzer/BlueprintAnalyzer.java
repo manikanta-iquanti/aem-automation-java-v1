@@ -72,6 +72,8 @@ public class BlueprintAnalyzer {
                                     key,
                                     value.asText()
                             ));
+                } else if (value.isObject() && !value.has("sling:resourceType")) {
+                    addNestedProperties(component, key, value);
                 }
             }
 
@@ -96,6 +98,32 @@ public class BlueprintAnalyzer {
             }
         }
 
+    }
+
+    /**
+     * Multifield-style children (for example {@code bulletedLists/item0/bulletedList}) are plain
+     * nodes without their own resource type. Their values belong to the owning component and are
+     * exposed as properties named by the path relative to it. Child nodes that are components in
+     * their own right are handled by {@link #walk}.
+     */
+    private void addNestedProperties(BlueprintComponent component,
+                                     String prefix,
+                                     JsonNode node) {
+        Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> field = fields.next();
+            String key = field.getKey();
+            if (shouldIgnore(key)) {
+                continue;
+            }
+            JsonNode value = field.getValue();
+            String name = prefix + "/" + key;
+            if (value.isValueNode()) {
+                component.addProperty(new BlueprintProperty(name, value.asText()));
+            } else if (value.isObject() && !value.has("sling:resourceType")) {
+                addNestedProperties(component, name, value);
+            }
+        }
     }
 
     private boolean shouldIgnore(String key) {

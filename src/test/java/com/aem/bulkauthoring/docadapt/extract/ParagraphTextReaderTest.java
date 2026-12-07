@@ -71,6 +71,29 @@ class ParagraphTextReaderTest {
     }
 
     @Test
+    void boldRunsAreWrappedAndCanAlsoBeLinks() throws Exception {
+        File file = writeDocx(temp.resolve("bold.docx").toFile(), doc -> {
+            XWPFParagraph p = doc.createParagraph();
+            XWPFRun lead = p.createRun();
+            lead.setBold(true);
+            lead.setText("Taking orders:");
+            p.createRun().setText(" Ring up items.");
+            XWPFHyperlinkRun link = p.createHyperlinkRun("https://www.example.com/fees");
+            link.setBold(true);
+            link.setText("Fees");
+        });
+
+        try (FileInputStream in = new FileInputStream(file);
+             XWPFDocument document = new XWPFDocument(in)) {
+            FormattedText formatted = ParagraphTextReader.read(document.getParagraphs().get(0));
+            assertEquals(
+                    "<b>Taking orders:</b> Ring up items."
+                            + "<a href=\"https://www.example.com/fees\"><b>Fees</b></a>",
+                    formatted.toHtml(true));
+        }
+    }
+
+    @Test
     void unsafeSchemesStayPlainText() {
         FormattedText unsafe = FormattedText.of(java.util.List.of(
                 FormattedText.Segment.link("Click me", "javascript:alert(1)")));

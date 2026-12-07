@@ -68,10 +68,26 @@ public final class TemplateSlotFiller {
                 flushSlot(slot.path, slot.valueParas, values);
                 repeatSections(document, slot, values, markerPaths);
             }
+            appendDirectives(document, values, markerPaths);
 
             try (FileOutputStream out = new FileOutputStream(outputDocx)) {
                 document.write(out);
             }
+        }
+    }
+
+    /** Directive values (such as {@code <component>#exclude}) have no template marker of their own. */
+    private static void appendDirectives(XWPFDocument document,
+                                         Map<String, String> values,
+                                         Set<String> markerPaths) {
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            String path = entry.getKey();
+            if (!path.endsWith(BindingEngine.EXCLUDE_SUFFIX) || markerPaths.contains(path)
+                    || entry.getValue() == null || entry.getValue().isBlank()) {
+                continue;
+            }
+            document.createParagraph().createRun().setText("[[" + path + "]]");
+            document.createParagraph().createRun().setText(entry.getValue());
         }
     }
 

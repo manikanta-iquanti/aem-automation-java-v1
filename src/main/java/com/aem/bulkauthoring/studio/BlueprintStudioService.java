@@ -167,7 +167,10 @@ public class BlueprintStudioService {
             node.put("path", component.getPath());
             node.put("resourceType", component.getResourceType());
             ArrayNode props = mapper.createArrayNode();
+            // The component checkbox covers its direct fields; nested multifield items
+            // (names containing '/') are opted in separately by the picker.
             int selectedCount = 0;
+            int directCount = 0;
             for (BlueprintProperty property : component.getProperties()) {
                 ObjectNode prop = mapper.createObjectNode();
                 prop.put("property", property.getName());
@@ -179,8 +182,11 @@ public class BlueprintStudioService {
                     format = selectedByType.get(typeKey);
                 }
                 prop.put("selected", format != null);
-                if (format != null) {
-                    selectedCount++;
+                if (property.getName().indexOf('/') < 0) {
+                    directCount++;
+                    if (format != null) {
+                        selectedCount++;
+                    }
                 }
                 prop.put("format", format != null
                         ? format.name()
@@ -189,10 +195,8 @@ public class BlueprintStudioService {
             }
             node.set("properties", props);
             node.put("excluded", excluded.contains(normalizePath(component.getPath())));
-            node.put("selected", selectedCount > 0
-                    && selectedCount == component.getProperties().size());
-            node.put("partial", selectedCount > 0
-                    && selectedCount < component.getProperties().size());
+            node.put("selected", selectedCount > 0 && selectedCount == directCount);
+            node.put("partial", selectedCount > 0 && selectedCount < directCount);
             components.add(node);
         }
         root.set("components", components);
@@ -233,8 +237,43 @@ public class BlueprintStudioService {
                 descriptionSample,
                 descriptionFormat,
                 descriptionFormat != null || blueprintHasDescription));
+        // Opt-in page fields: listed when the blueprint has them, ticked only once saved.
+        for (String name : OPT_IN_PAGE_PROPERTIES) {
+            String property = "/jcr:content/" + name;
+            FieldFormat saved = null;
+            for (Map<String, String> snap : profile.selectedPageFieldsSnapshot()) {
+                if (property.equals(snap.get("property"))) {
+                    saved = FieldFormat.valueOf(snap.get("format"));
+                }
+            }
+            String sample = blueprintPageProperty(blueprintFile, name);
+            if (sample != null || saved != null) {
+                pageFields.add(pageField(property, sample, saved, saved != null));
+            }
+        }
         root.set("pageFields", pageFields);
         return root;
+    }
+
+    /** Page properties offered in the picker only when the blueprint has them. */
+    private static final List<String> OPT_IN_PAGE_PROPERTIES =
+            List.of("cq:canonicalUrl", "blogReadTime");
+
+    /** Value of a {@code jcr:content} property in the blueprint, or null when it is absent. */
+    private String blueprintPageProperty(File blueprintFile, String name) {
+        if (blueprintFile == null || !blueprintFile.isFile()) {
+            return null;
+        }
+        try {
+            JsonNode content = mapper.readTree(blueprintFile).path("jcr:content");
+            if (!content.has(name)) {
+                return null;
+            }
+            JsonNode node = content.get(name);
+            return node == null || node.isNull() ? "" : node.asText("");
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private ObjectNode pageField(String property,

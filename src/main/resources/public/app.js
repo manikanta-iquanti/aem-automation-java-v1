@@ -182,6 +182,10 @@
     tab.addEventListener("click", () => {
       if (tab.disabled || tab.hidden) return;
       showTab(tab.dataset.tab);
+      if (tab.dataset.tab === "adapt") {
+        // Templates are generated while the Studio is running; pick up new ones without a restart.
+        loadAdaptTemplates(true).catch(() => {});
+      }
     });
   });
 
@@ -615,9 +619,21 @@
     header.appendChild(excludeBtn);
     el.appendChild(header);
 
+    // Direct fields first; multifield items ("group/item0/field") are grouped and opt-in.
+    const groups = new Map();
     (comp.properties || []).forEach((prop) => {
       const shown = Object.assign({}, prop, { selected: !!prop.selected && !comp.excluded });
-      el.appendChild(renderProp(comp.resourceType, comp.path, shown));
+      const slash = prop.property.indexOf("/");
+      if (slash < 0) {
+        el.appendChild(renderProp(comp.resourceType, comp.path, shown));
+        return;
+      }
+      const groupName = prop.property.slice(0, slash);
+      if (!groups.has(groupName)) groups.set(groupName, []);
+      groups.get(groupName).push(shown);
+    });
+    groups.forEach((props, groupName) => {
+      el.appendChild(renderPropGroup(comp, groupName, props));
     });
 
     excludeBtn.addEventListener("click", () => {
@@ -627,7 +643,7 @@
 
     compCheck.addEventListener("change", () => {
       if (el.dataset.excluded === "1") return;
-      el.querySelectorAll(".prop-row input[type='checkbox']").forEach((cb) => {
+      el.querySelectorAll(".prop-row:not([data-nested]) input[type='checkbox']").forEach((cb) => {
         cb.checked = compCheck.checked;
       });
       syncComponentCheck(el);
@@ -649,9 +665,12 @@
       excludeBtn.textContent = excluded ? "Excluded" : "Exclude";
     }
     const compCheck = el.querySelector(".comp-check");
-    el.querySelectorAll(".prop-row input[type='checkbox'], .fmt-btn").forEach((control) => {
+    el.querySelectorAll(".prop-row input[type='checkbox'], .group-check, .fmt-btn").forEach((control) => {
       control.disabled = excluded;
-      if (excluded && control.type === "checkbox") control.checked = false;
+      if (excluded && control.type === "checkbox") {
+        control.checked = false;
+        control.indeterminate = false;
+      }
     });
     if (compCheck) {
       compCheck.disabled = excluded;
@@ -663,12 +682,57 @@
   }
 
   function syncComponentCheck(el) {
-    const boxes = [...el.querySelectorAll(".prop-row input[type='checkbox']")];
+    const boxes = [...el.querySelectorAll(".prop-row:not([data-nested]) input[type='checkbox']")];
     const checked = boxes.filter((b) => b.checked).length;
     const compCheck = el.querySelector(".comp-check");
     if (!compCheck) return;
     compCheck.checked = checked === boxes.length && boxes.length > 0;
     compCheck.indeterminate = checked > 0 && checked < boxes.length;
+  }
+
+  /** Collapsible group of multifield items, with one checkbox to include or skip all of them. */
+  function renderPropGroup(comp, groupName, props) {
+    const details = document.createElement("details");
+    details.className = "prop-group";
+    details.open = props.some((p) => p.selected);
+
+    const summary = document.createElement("summary");
+    const groupCheck = document.createElement("input");
+    groupCheck.type = "checkbox";
+    groupCheck.className = "group-check";
+    groupCheck.title = "Fill these items from the source document";
+    groupCheck.addEventListener("click", (e) => e.stopPropagation());
+    const label = document.createElement("span");
+    label.textContent = `${groupName} (${props.length} fields)`;
+    summary.appendChild(groupCheck);
+    summary.appendChild(label);
+    details.appendChild(summary);
+
+    const boxes = [];
+    props.forEach((prop) => {
+      const row = renderProp(comp.resourceType, comp.path, prop);
+      row.dataset.nested = "1";
+      const name = row.querySelector(".prop-name");
+      name.textContent = prop.property.slice(groupName.length + 1);
+      name.title = prop.property;
+      boxes.push(row.querySelector("input[type='checkbox']"));
+      details.appendChild(row);
+    });
+
+    const syncGroup = () => {
+      const checked = boxes.filter((b) => b.checked).length;
+      groupCheck.checked = checked === boxes.length && boxes.length > 0;
+      groupCheck.indeterminate = checked > 0 && checked < boxes.length;
+    };
+    groupCheck.addEventListener("change", () => {
+      boxes.forEach((b) => {
+        b.checked = groupCheck.checked;
+      });
+      syncGroup();
+    });
+    boxes.forEach((b) => b.addEventListener("change", syncGroup));
+    syncGroup();
+    return details;
   }
 
   function renderProp(resourceType, path, prop) {
@@ -734,6 +798,7 @@
         renderTemplatePreview(result.blocks || []);
         setPreviewAvailable(true);
         status.textContent = "Template ready";
+        loadAdaptTemplates().catch(() => {});
       } catch (e) {
         status.textContent = "Selection saved. Generate failed: " + e.message;
       }
@@ -937,9 +1002,11 @@
     }
   }
 
-  async function loadAdaptTemplates() {
+  // keepSelection: keep the template the author already picked (used when re-opening the tab).
+  async function loadAdaptTemplates(keepSelection) {
     const select = $("adaptTemplate");
     if (!select) return;
+    const previous = keepSelection ? select.value : "";
     try {
       const data = await api("/api/adapt/templates");
       const templates = data.templates || [];
@@ -957,6 +1024,9 @@
       if (state.selectedId) {
         const match = templates.find((t) => t.id === state.selectedId);
         if (match) select.value = match.path || match.id;
+      }
+      if (previous && templates.some((t) => (t.path || t.id) === previous)) {
+        select.value = previous;
       }
     } catch (e) {
       select.innerHTML = `<option value="">${esc(e.message)}</option>`;

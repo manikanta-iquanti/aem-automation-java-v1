@@ -22,13 +22,17 @@ public final class ContentUnit {
     private final List<FormattedText> items;
     private final boolean ordered;
     private final int section;
+    /** Optional heading style; when set the text is wrapped in the text-color/heading spans. */
+    private final String headingStyle;
+    /** When true, bold source runs are written as {@code <b>}. Used by usb-component-form. */
+    private final boolean inlineBold;
 
     private ContentUnit(Role role,
                         FormattedText text,
                         int level,
                         List<FormattedText> items,
                         boolean ordered) {
-        this(role, text, level, items, ordered, 0);
+        this(role, text, level, items, ordered, 0, null, false);
     }
 
     private ContentUnit(Role role,
@@ -36,7 +40,19 @@ public final class ContentUnit {
                         int level,
                         List<FormattedText> items,
                         boolean ordered,
-                        int section) {
+                        int section,
+                        String headingStyle) {
+        this(role, text, level, items, ordered, section, headingStyle, false);
+    }
+
+    private ContentUnit(Role role,
+                        FormattedText text,
+                        int level,
+                        List<FormattedText> items,
+                        boolean ordered,
+                        int section,
+                        String headingStyle,
+                        boolean inlineBold) {
         this.role = role;
         this.text = text == null ? FormattedText.empty() : text;
         this.level = level;
@@ -44,11 +60,18 @@ public final class ContentUnit {
                 items == null ? List.of() : items));
         this.ordered = ordered;
         this.section = Math.max(0, section);
+        this.headingStyle = headingStyle;
+        this.inlineBold = inlineBold;
     }
 
     /** Same unit tagged with a 1-based source section; 0 means the source has no sections. */
     public ContentUnit inSection(int section) {
-        return new ContentUnit(role, text, level, items, ordered, section);
+        return new ContentUnit(role, text, level, items, ordered, section, headingStyle, inlineBold);
+    }
+
+    /** Copy that writes bold source runs as {@code <b>} in {@link #toHtml()}. */
+    public ContentUnit inlineBold() {
+        return new ContentUnit(role, text, level, items, ordered, section, headingStyle, true);
     }
 
     public int getSection() {
@@ -62,6 +85,15 @@ public final class ContentUnit {
     public static ContentUnit heading(int level, FormattedText text) {
         int lvl = Math.min(6, Math.max(1, level));
         return new ContentUnit(Role.HEADING, text, lvl, List.of(), false);
+    }
+
+    /**
+     * Heading whose text is wrapped as
+     * {@code <hN><span class="text-color-primary"><span class="heading STYLE">text</span></span></hN>}.
+     */
+    public static ContentUnit styledHeading(int level, FormattedText text, String style) {
+        int lvl = Math.min(6, Math.max(1, level));
+        return new ContentUnit(Role.HEADING, text, lvl, List.of(), false, 0, style);
     }
 
     public static ContentUnit paragraph(String text) {
@@ -125,19 +157,24 @@ public final class ContentUnit {
         switch (role) {
             case HEADING:
                 String tag = "h" + level;
-                return "<" + tag + ">" + text.toHtml() + "</" + tag + ">";
+                String inner = text.toHtml(inlineBold);
+                if (headingStyle != null) {
+                    inner = "<span class=\"text-color-primary\"><span class=\"heading "
+                            + headingStyle + "\">" + inner + "</span></span>";
+                }
+                return "<" + tag + ">" + inner + "</" + tag + ">";
             case LIST:
                 String listTag = ordered ? "ol" : "ul";
                 StringBuilder sb = new StringBuilder();
                 sb.append('<').append(listTag).append('>');
                 for (FormattedText item : items) {
-                    sb.append("<li>").append(item.trim().toHtml()).append("</li>");
+                    sb.append("<li>").append(item.trim().toHtml(inlineBold)).append("</li>");
                 }
                 sb.append("</").append(listTag).append('>');
                 return sb.toString();
             case PARAGRAPH:
             default:
-                return paragraphHtml(text);
+                return paragraphHtml(text, inlineBold);
         }
     }
 
@@ -154,7 +191,7 @@ public final class ContentUnit {
         }
     }
 
-    private static String paragraphHtml(FormattedText text) {
+    private static String paragraphHtml(FormattedText text, boolean inlineBold) {
         if (text == null || text.isBlank()) {
             return "";
         }
@@ -166,7 +203,7 @@ public final class ContentUnit {
             if (trimmed.isBlank()) {
                 return "";
             }
-            return "<p>" + trimmed.toHtml() + "</p>";
+            return "<p>" + trimmed.toHtml(inlineBold) + "</p>";
         }
         StringBuilder sb = new StringBuilder();
         int cursor = 0;
@@ -193,7 +230,7 @@ public final class ContentUnit {
             if (sb.length() > 0) {
                 sb.append('\n');
             }
-            sb.append("<p>").append(slice.toHtml()).append("</p>");
+            sb.append("<p>").append(slice.toHtml(inlineBold)).append("</p>");
         }
         return sb.toString();
     }
